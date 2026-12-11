@@ -79,12 +79,18 @@ static void display_set_brightness(uint8_t percent) {
 
 static void display_begin(uint8_t brightness) {
   lvgl_mutex = xSemaphoreCreateRecursiveMutex();
+
+  gfx->begin();
+  gfx->fillScreen(BLACK);
+
+  // The backlight must be set up AFTER gfx->begin(). The display bus has no MISO, and the
+  // ESP32-S3 core then substitutes its default MISO pin (GPIO13 = the backlight) and makes it
+  // an input, which turns the backlight off. Upstream only worked because of this ordering.
+  pinMode(PIN_TFT_BLK, OUTPUT);
   ledcSetup(BACKLIGHT_LEDC_CHANNEL, 5000, 10);
   ledcAttachPin(PIN_TFT_BLK, BACKLIGHT_LEDC_CHANNEL);
   display_set_brightness(0);
 
-  gfx->begin();
-  gfx->fillScreen(BLACK);
   lv_init();
   const uint32_t n = 240 * 240;
   auto *b1 = (lv_color_t *)heap_caps_malloc(n * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);

@@ -1,4 +1,4 @@
-"""Reboot the knob into the ESP32-S3 ROM bootloader with the 1200-baud touch.
+﻿"""Reboot the knob into the ESP32-S3 ROM bootloader with the 1200-baud touch.
 
 esptool's own reset sequences don't work on the stock firmware's TinyUSB CDC port; this does.
 The bootloader re-enumerates on a NEW port: run probe_device.py afterwards to find it.
@@ -10,6 +10,7 @@ import sys
 import time
 
 import serial
+import serial.tools.list_ports
 
 
 def main() -> None:
@@ -28,7 +29,6 @@ def main() -> None:
         print(f"(port error, usually harmless here: {e})")
     # Windows can list the bootloader port a moment before its driver is usable, so wait
     # until it actually opens.
-    import serial.tools.list_ports
     deadline = time.time() + 15
     while time.time() < deadline:
         for p in serial.tools.list_ports.comports():

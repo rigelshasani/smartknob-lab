@@ -84,6 +84,11 @@ def build(sketch: Path) -> None:
 
 
 def flash(port: str, sketch: Path) -> None:
+    # A sketch path in the port slot (e.g. an empty port variable shifting the arguments) must
+    # never flash the default sketch. Note: Path("COM4").exists() is True on Windows, so check
+    # for path separators instead.
+    if not port or "\\" in port or ("/" in port and not port.startswith("/dev/")):
+        sys.exit(f"flash: {port!r} doesn't look like a serial port (usage: flash PORT [SKETCH_DIR])")
     app = build_path(sketch) / f"{sketch.name}.ino.bin"
     if not app.exists():
         sys.exit(f"{app} not found: run build first")

@@ -316,13 +316,24 @@ static void poll_serial() {
 
 // ---- Setup / main loop -------------------------------------------------------------------
 void setup() {
+  // Deep sleep (ours or the stock firmware's) leaves the backlight and button pins switched to
+  // the RTC domain, and that survives a software reset (e.g. after flashing). Reclaim them
+  // explicitly, or the backlight stays dark and the button reads nothing.
+  const gpio_num_t rtc_pins[] = {(gpio_num_t)PIN_TFT_BLK, (gpio_num_t)PIN_BUTTON};
+  for (gpio_num_t p : rtc_pins) {
+    rtc_gpio_hold_dis(p);
+    rtc_gpio_deinit(p);
+    gpio_hold_dis(p);
+  }
+  gpio_deep_sleep_hold_dis();
+  pinMode(PIN_BUTTON, INPUT_PULLUP);
+
   pinMode(PIN_POWER_HOLD, OUTPUT);
   digitalWrite(PIN_POWER_HOLD, HIGH); // hold power on (battery)
   pinMode(PIN_OFF_UP, OUTPUT);
   digitalWrite(PIN_OFF_UP, LOW);
   pinMode(PIN_OFF, OUTPUT);
   digitalWrite(PIN_OFF, LOW);
-  gpio_deep_sleep_hold_dis();
 
   Serial.begin(115200);
   Serial.setTxTimeoutMs(5); // never stall the UI on a host that isn't reading
