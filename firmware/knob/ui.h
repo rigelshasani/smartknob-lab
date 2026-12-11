@@ -15,7 +15,7 @@ static SemaphoreHandle_t lvgl_mutex;
 
 static Arduino_DataBus *tft_bus =
     new Arduino_HWSPI(PIN_TFT_DC, PIN_TFT_CS, PIN_TFT_SCLK, PIN_TFT_MOSI, GFX_NOT_DEFINED);
-static Arduino_GC9A01 *gfx = new Arduino_GC9A01(tft_bus, PIN_TFT_RST, 0 /*rotation*/, true /*IPS*/);
+static Arduino_GC9A01 *gfx = new Arduino_GC9A01(tft_bus, PIN_TFT_RST, KNOB_DISPLAY_ROTATION, true /*IPS*/);
 
 static lv_disp_draw_buf_t draw_buf;
 static lv_disp_drv_t disp_drv;

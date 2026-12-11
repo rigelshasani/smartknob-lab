@@ -11,6 +11,10 @@
 // Set KNOB_ENABLE_BLE to 0 for a USB-only build.
 #define KNOB_ENABLE_BLE 1
 
+// Screen orientation: 0 = upstream default (text upright with the USB plug at the top),
+// 2 = turned 180 degrees so the plug points away from the hand holding it.
+#define KNOB_DISPLAY_ROTATION 2
+
 // Keep the 1200-baud "touch" that reboots into the USB bootloader. Physical USB access can
 // always reflash an ESP32 without secure boot (BOOT + RESET buttons), so disabling this only
 // costs convenience. Set to 0 to require the buttons.
