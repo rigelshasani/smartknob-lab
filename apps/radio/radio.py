@@ -328,8 +328,8 @@ class RadioApp:
     def show_countries(self) -> None:
         self.view = "countries"
         c = self.countries[self.ci]
-        self.k.config(positions=len(self.countries), position=self.ci, width_deg=15, detent=2.2,
-                      endstop=2.5, tick=1.8, title="Country", sub=ascii_text(c["name"], 30),
+        self.k.config(positions=len(self.countries), position=self.ci, width_deg=5, detent=1.2,
+                      endstop=2.5, tick=1.2, title="Country", sub=ascii_text(c["name"], 30),
                       hint=f"{c['stationcount']} stations - click")
         self.k.text(value=c["iso_3166_1"])
 
