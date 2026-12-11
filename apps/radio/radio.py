@@ -1,0 +1,335 @@
+"""Knob Radio: browse the world's live radio stations with the SmartKnob.
+
+Station data comes from Radio Browser (https://www.radio-browser.info), a free community
+database with an open API. Audio is decoded by ffmpeg and played through the default output.
+
+Controls
+  Countries : turn = pick a country          click = open it
+  Stations  : turn = tune (rest ~0.7 s to play) click = pause/resume
+              double-click = back to countries  long press = volume
+  Volume    : turn = 0-100                     click / long press = back to stations
+
+Usage: python apps/radio/radio.py [--port COMx] [--country DE]
+Needs: ffmpeg on PATH, and `pip install -r apps/radio/requirements.txt`.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import sounddevice as sd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from knob import Knob  # noqa: E402
+
+USER_AGENT = "SmartKnobRadio/0.1"
+STATE_FILE = Path.home() / ".smartknob-radio.json"
+SETTLE_SECONDS = 0.7
+STATIONS_PER_COUNTRY = 150
+
+
+# ------------------------------------------------------------------------ Radio Browser
+
+class RadioBrowser:
+    def __init__(self):
+        servers = self._get("https://all.api.radio-browser.info/json/servers")
+        names = sorted({s["name"] for s in servers}) or ["de1.api.radio-browser.info"]
+        self.base = "https://" + random.choice(names)
+
+    @staticmethod
+    def _get(url: str):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.load(r)
+
+    def countries(self) -> list[dict]:
+        rows = self._get(self.base + "/json/countries?order=stationcount&reverse=true&hidebroken=true")
+        return [r for r in rows if r.get("iso_3166_1") and r.get("stationcount", 0) > 0]
+
+    def stations(self, countrycode: str, limit: int = STATIONS_PER_COUNTRY) -> list[dict]:
+        q = urllib.parse.urlencode({"countrycode": countrycode, "order": "clickcount", "reverse": "true",
+                                    "hidebroken": "true", "limit": limit})
+        rows = self._get(self.base + "/json/stations/search?" + q)
+        seen, out = set(), []
+        for r in rows:  # drop duplicates and entries without a playable URL
+            key = (r.get("name", "").strip().lower(), r.get("url_resolved"))
+            if r.get("url_resolved") and key not in seen:
+                seen.add(key)
+                out.append(r)
+        return out
+
+    def count_click(self, uuid: str) -> None:
+        """Radio Browser asks clients to report plays; it feeds their popularity ranking."""
+        try:
+            self._get(self.base + "/json/url/" + uuid)
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------------------ Audio
+
+class Player:
+    """ffmpeg decodes any stream (MP3/AAC/HLS...) to PCM; sounddevice plays it."""
+    RATE, CHANNELS, CHUNK = 48000, 2, 2048
+
+    def __init__(self):
+        if not shutil.which("ffmpeg"):
+            sys.exit("ffmpeg not found on PATH")
+        self.volume = 0.6
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self.status = "stopped"  # stopped | connecting | playing | failed
+
+    def play(self, url: str) -> None:
+        self.stop()
+        self._stop.clear()
+        self.status = "connecting"
+        self._proc = subprocess.Popen(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
+             "-reconnect_delay_max", "5", "-i", url, "-vn", "-f", "s16le", "-ac", str(self.CHANNELS),
+             "-ar", str(self.RATE), "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self._thread = threading.Thread(target=self._pump, args=(self._proc,), daemon=True)
+        self._thread.start()
+
+    def _pump(self, proc: subprocess.Popen) -> None:
+        nbytes = self.CHUNK * self.CHANNELS * 2
+        try:
+            with sd.RawOutputStream(samplerate=self.RATE, channels=self.CHANNELS, dtype="int16",
+                                    blocksize=self.CHUNK) as out:
+                while not self._stop.is_set():
+                    data = proc.stdout.read(nbytes)
+                    if not data:
+                        if not self._stop.is_set():
+                            self.status = "failed"
+                        return
+                    self.status = "playing"
+                    pcm = np.frombuffer(data, dtype=np.int16)
+                    out.write((pcm * (self.volume ** 2)).astype(np.int16).tobytes())  # perceptual curve
+        except Exception:
+            self.status = "failed"
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc and self._proc.poll() is None:
+            self._proc.kill()
+        if self._thread:
+            self._thread.join(timeout=2)
+        self._proc = self._thread = None
+        self.status = "stopped"
+
+
+# ------------------------------------------------------------------------ Helpers
+
+def ascii_text(s: str, limit: int = 40) -> str:
+    """The knob's fonts are ASCII-only: strip accents, drop what can't be shown."""
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(c for c in s if not unicodedata.combining(c) and 32 <= ord(c) < 127)
+    s = " ".join(s.split())
+    return s[:limit]
+
+
+def station_label(st: dict, index: int) -> str:
+    return ascii_text(st.get("name", "")) or ascii_text(st.get("tags", "").split(",")[0]).title() or f"Station {index + 1}"
+
+
+def station_detail(st: dict) -> str:
+    tags = ascii_text(", ".join(t for t in st.get("tags", "").split(",")[:2] if t), 24)
+    codec = st.get("codec") if st.get("codec") not in (None, "UNKNOWN") else ""
+    kbps = f"{st['bitrate']}k" if st.get("bitrate") else ""
+    return "  ".join(x for x in (tags, codec, kbps) if x)
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def save_state(state: dict) -> None:
+    try:
+        STATE_FILE.write_text(json.dumps(state))
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------------ App
+
+class RadioApp:
+    def __init__(self, knob: Knob, rb: RadioBrowser, start_country: str | None):
+        self.k, self.rb, self.player = knob, rb, Player()
+        self.state = load_state()
+        self.player.volume = self.state.get("volume", 60) / 100
+        self.countries = rb.countries()
+        code = (start_country or self.state.get("country") or "US").upper()
+        self.ci = next((i for i, c in enumerate(self.countries) if c["iso_3166_1"] == code), 0)
+        self.stations: list[dict] = []
+        self.si = 0
+        self.view = "countries"
+        self.pending_tune_at = 0.0
+        self.playing_uuid = None
+        self.paused = False
+
+    # -- views --
+    def show_countries(self) -> None:
+        self.view = "countries"
+        c = self.countries[self.ci]
+        self.k.config(positions=len(self.countries), position=self.ci, width_deg=15, detent=2.2,
+                      endstop=2.5, tick=1.8, title="Country", sub=ascii_text(c["name"], 30),
+                      hint=f"{c['stationcount']} stations - click")
+        self.k.text(value=c["iso_3166_1"])
+
+    def open_country(self) -> None:
+        c = self.countries[self.ci]
+        self.k.text(title=c["iso_3166_1"], sub="loading...", hint="", value="...")
+        try:
+            self.stations = self.rb.stations(c["iso_3166_1"])
+        except Exception as e:
+            self.k.text(sub="network error", hint=ascii_text(str(e), 30))
+            self.k.pulse(3)
+            return
+        if not self.stations:
+            self.k.text(sub="no stations", hint="double-click: back")
+            return
+        self.state["country"] = c["iso_3166_1"]
+        save_state(self.state)
+        saved = self.state.get("station_by_country", {}).get(c["iso_3166_1"], 0)
+        self.si = min(saved, len(self.stations) - 1)
+        self.show_stations()
+        self.pending_tune_at = time.time()  # tune the remembered station straight away
+
+    def show_stations(self) -> None:
+        self.view = "stations"
+        self.k.config(positions=len(self.stations), position=self.si, width_deg=12, detent=2.0,
+                      endstop=2.5, tick=1.5)
+        self.render_station()
+
+    def render_station(self) -> None:
+        st = self.stations[self.si]
+        c = self.countries[self.ci]["iso_3166_1"]
+        live = st["stationuuid"] == self.playing_uuid
+        status = {"playing": "LIVE", "connecting": "tuning...", "failed": "no signal"}.get(
+            self.player.status, "paused" if self.paused else "")
+        self.k.text(title=f"{c}  {self.si + 1}/{len(self.stations)}", sub=station_label(st, self.si),
+                    hint=(status if live else station_detail(st)) or " ", value=str(self.si + 1))
+
+    def show_volume(self) -> None:
+        self.view = "volume"
+        v = round(self.player.volume * 100)
+        self.k.config(positions=101, position=v, width_deg=2.5, detent=0.6, endstop=2.0, tick=0.5,
+                      title="Volume", sub=" ", hint="click: back")
+        self.k.text(value=str(v))
+
+    # -- actions --
+    def tune(self) -> None:
+        st = self.stations[self.si]
+        self.paused = False
+        self.playing_uuid = st["stationuuid"]
+        self.player.play(st["url_resolved"])
+        threading.Thread(target=self.rb.count_click, args=(st["stationuuid"],), daemon=True).start()
+        self.state.setdefault("station_by_country", {})[self.countries[self.ci]["iso_3166_1"]] = self.si
+        save_state(self.state)
+        print(f"> {st.get('name', '').strip()}  [{st.get('country', '')}]  {st['url_resolved']}", flush=True)
+        self.render_station()
+
+    def toggle_pause(self) -> None:
+        if self.player.status in ("playing", "connecting") and not self.paused:
+            self.player.stop()
+            self.paused = True
+        else:
+            self.tune()
+        self.render_station()
+
+    # -- event loop --
+    def on_event(self, ev: dict) -> None:
+        kind = ev.get("ev")
+        if kind == "turn":
+            if self.view == "countries":
+                self.ci = ev["pos"]
+                c = self.countries[self.ci]
+                self.k.text(sub=ascii_text(c["name"], 30), hint=f"{c['stationcount']} stations - click",
+                            value=c["iso_3166_1"])
+            elif self.view == "stations":
+                self.si = ev["pos"]
+                self.pending_tune_at = time.time() + SETTLE_SECONDS
+                self.render_station()
+            elif self.view == "volume":
+                self.player.volume = ev["pos"] / 100
+                self.state["volume"] = ev["pos"]
+                self.k.text(value=str(ev["pos"]))
+        elif kind == "button":
+            t = ev.get("type")
+            if self.view == "countries" and t == "click":
+                self.open_country()
+            elif self.view == "stations":
+                if t == "click":
+                    self.toggle_pause()
+                elif t == "double":
+                    self.show_countries()
+                elif t == "long":
+                    self.show_volume()
+            elif self.view == "volume" and t in ("click", "long"):
+                save_state(self.state)
+                self.show_stations()
+
+    def tick(self) -> None:
+        if self.view == "stations" and self.pending_tune_at and time.time() >= self.pending_tune_at:
+            self.pending_tune_at = 0
+            if self.stations[self.si]["stationuuid"] != self.playing_uuid or self.paused:
+                self.k.pulse(2.5)  # "lock-on" feel when the station tunes in
+                self.tune()
+        # Reflect connecting -> playing / failed on the knob.
+        status = self.player.status
+        if self.view == "stations" and status != getattr(self, "_last_status", None):
+            self._last_status = status
+            self.render_station()
+
+    def run(self) -> None:
+        self.show_countries()
+        print("Knob Radio running. Ctrl+C to quit.", flush=True)
+        try:
+            while True:
+                for ev in self.k.events(timeout=0.05):
+                    if ev.get("ev") == "disconnected":
+                        print("knob disconnected", flush=True)
+                        return
+                    self.on_event(ev)
+                self.tick()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.player.stop()
+            save_state(self.state)
+            self.k.release()
+
+
+def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port")
+    ap.add_argument("--country", help="ISO code to start on, e.g. DE")
+    a = ap.parse_args()
+    rb = RadioBrowser()
+    print("Radio Browser server:", rb.base, flush=True)
+    with Knob(a.port) as k:
+        if not k.hello():
+            sys.exit("knob did not answer: is it running the knob firmware?")
+        RadioApp(k, rb, a.country).run()
+
+
+if __name__ == "__main__":
+    main()

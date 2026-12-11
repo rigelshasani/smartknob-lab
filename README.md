@@ -19,9 +19,11 @@ and use it as an input device in other projects.
 | Stock firmware behaviour mapped | done, see [docs/stock-firmware.md](docs/stock-firmware.md) |
 | Security review | preliminary, see [docs/security-review.md](docs/security-review.md) |
 | Build from source with pinned toolchain (`tools/build.py`) | done: upstream builds and is **running on the device** (2026-12-10) |
-| Hardened firmware (security fixes) | next |
-| Host-side protocol (knob ↔ computer/Jetson) | not started |
-| Radio knob project | idea stage, see [docs/ideas/radio-knob.md](docs/ideas/radio-knob.md) |
+| Our firmware: USB-only (no Wi-Fi/BT/OTA), haptic mode gallery | done, **running on the device**, see [docs/knob-firmware.md](docs/knob-firmware.md) |
+| Host protocol (JSON over USB) + Python client | done, see [docs/protocol.md](docs/protocol.md), `tools/knob.py` |
+| Knob Radio (Radio Browser + ffmpeg) | working on the PC, see `apps/radio/` |
+| Feel tuning, rotation direction, touch | waiting on hands-on testing |
+| Jetson setup, 7" UI for the radio | next |
 
 ## Hardware on hand
 
@@ -35,13 +37,24 @@ and use it as an input device in other projects.
 ## Layout
 
 ```
-docs/                 Documentation: hardware, stock firmware, security, flashing, ideas
+docs/                 Documentation: hardware, firmware, protocol, security, flashing, ideas
+firmware/knob/        OUR firmware (what the device runs)
 firmware/upstream/    Makerfabs source (git submodule, pinned, read-only reference)
-tools/                Python helpers: probe the device, analyse a flash dump, enter bootloader
+apps/radio/           Knob Radio: world radio browser driven by the knob
+tools/                knob.py (client + CLI + tuner), build.py, device/dump tools
 dumps/                Local flash dumps. Git-ignored, because they contain pairing keys.
 ```
 
-Our own firmware will live in `firmware/` next to `upstream/` once we start changing it.
+## Try it
+
+```bash
+python tools/knob.py modes           # list the built-in modes
+python tools/knob.py tune            # feel different click settings live
+python tools/knob.py monitor         # watch turn/button events
+python apps/radio/radio.py           # Knob Radio (needs ffmpeg + apps/radio/requirements.txt)
+```
+
+On the knob itself, **long-press** to open the mode menu.
 
 ## Quick start
 

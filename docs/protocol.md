@@ -1,0 +1,57 @@
+# Knob ↔ host protocol (firmware `knob`)
+
+Transport: the knob's USB CDC serial port (`303A:1001`, the interface that isn't the HID).
+The baud rate is irrelevant. **The host must assert DTR** (pyserial does by default); the
+firmware drops output while DTR is low.
+
+Framing: one JSON object per line (`\n`), in both directions. Lines that aren't JSON
+should be ignored. Python client: `tools/knob.py` (`Knob` class).
+
+## Host → knob
+
+| `cmd` | Fields | Effect |
+|---|---|---|
+| `hello` (alias `info`) | none | Replies `{"ev":"hello","fw":..,"mode":i,"modes":[names]}`. `mode` is −1 while the host is in control. |
+| `ping` | none | Replies `{"ev":"pong"}` |
+| `mode` | `index` | Switch to built-in mode *index* and give control back to the knob |
+| `config` | `positions` (0 = unbounded, 1 = spring, N = 0..N−1), `position`, `width_deg`, `detent`, `endstop`, `snap`, `tick`, `title`, `sub`, `hint` | **The host takes control**: sets the haptics and screen text. Every field is optional. Defaults: unbounded, 12°, detent 2.0, end stop 1.5, snap 1.1, tick 1.5. Replies `ok`. |
+| `text` | `title`, `sub`, `hint`, `value` | Update the screen text. `value` replaces the big centre number; `"value": null` shows the position again. Replies `ok`. |
+| `pulse` | `strength` (0–5, default 2) | Play one haptic click. Replies `ok`. |
+| `brightness` | `value` (0–100) | Set and save the backlight level. Replies `ok`. |
+| `release` | none | Give control back to the last built-in mode |
+
+Errors reply `{"ev":"error","msg":"..."}` (`unknown cmd`, `bad json`, invalid config).
+
+## Knob → host
+
+| `ev` | Fields | When |
+|---|---|---|
+| `boot` | `fw` | After start-up (only seen if the port was already open) |
+| `turn` | `pos`, `delta` | Each detent crossed. Clockwise is positive, which still needs to be checked by hand; see `KNOB_INVERT_ROTATION` in `firmware/knob/config.h`. Not sent while the mode menu is open. |
+| `button` | `type`: `down`, `up`, `click`, `double`, `long` | Push button, or a tap in the centre of the touch screen (no `down`/`up` for touch). `long` reaches the host only while the host is in control; otherwise it opens the mode menu. |
+| `mode` | `index`, `name` | A built-in mode was selected (on the device or by `mode`) |
+| `menu` | `state`: `open` / `closed` | Mode menu opened, or closed without a change |
+| `sleep` | none | About to deep-sleep |
+| `ok` / `error` / `hello` / `pong` | | Replies, see above |
+
+## Haptic parameters, by feel
+
+- `width_deg`: the distance between clicks. 2–5° feels fine and fast, 12° is a "volume knob", 24°+ feels mechanical.
+- `detent`: how strongly each click pulls in. 0 is smooth, 1 light, 2 firm, 3+ heavy.
+- `tick`: a short torque burst on every click. It adds crispness on top of `detent`. 0 is off, 1–2 is a light tick, 3+ is a clunk.
+- `snap`: how far past a click you must turn before it jumps. 1.1 is normal; around 0.55 gives a toggle-switch feel (use it with `positions: 2`).
+- `endstop`: wall stiffness at the ends of a bounded range.
+
+Try combinations live with `python tools/knob.py tune`.
+
+## Example
+
+```text
+→ {"cmd":"config","positions":8,"width_deg":30,"detent":2,"tick":2,"title":"Scene","sub":"Living room"}
+← {"ev":"ok","cmd":"config"}
+← {"ev":"turn","pos":1,"delta":1}
+← {"ev":"button","type":"down"}
+← {"ev":"button","type":"up"}
+← {"ev":"button","type":"click"}
+→ {"cmd":"text","sub":"Kitchen","value":"2"}
+```

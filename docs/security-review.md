@@ -57,12 +57,25 @@ source closes that gap. A network capture while the Wi-Fi page is open would add
    longer executing, though it is kept in `dumps/` for reference and restore.
    Side effect: in this build LVGL's PNG/JPG/filesystem support is off (bundled `lv_conf.h`), so
    uploaded custom images are ignored and the built-in ones are used.
-2. **Harden our build:**
-   - Remove `/update` and `/upload`, or require a password.
-   - Make the AP use WPA2 with a per-device password shown on screen, or drop Wi-Fi entirely if no project needs it.
-   - Stop logging secrets.
-   - Fix S7.
-   - Make radios opt-in at compile time.
+2. ~~**Harden our build.**~~ **Done 2026-12-10 with our own firmware (`firmware/knob`).**
+   Instead of password-protecting the web server, it isn't compiled in at all: no Wi-Fi, no
+   Bluetooth, no web server, no OTA. The binary contains no `esp_wifi`, `lwip`, Bluetooth stack or
+   `AsyncWebServer` code (checked by string scan; the app shrank from 1.96 MB to 0.70 MB).
+
+   | Issue | Status in `firmware/knob` |
+   |---|---|
+   | S1 unauthenticated OTA | **Gone.** There is no OTA code. |
+   | S2 open access point | **Gone.** There is no Wi-Fi. |
+   | S3 credentials in cleartext | **Gone.** No credentials are stored or logged. |
+   | S5 BLE "just works" | **Gone.** There is no Bluetooth. |
+   | S6 file upload | **Gone.** |
+   | S7 stack overflow | **Gone.** The code isn't ported. |
+   | S4 no flash encryption | Unchanged. Only matters with physical access; nothing secret is stored any more. |
+   | S8 USB bootloader | Unchanged by choice (`KNOB_ALLOW_USB_BOOTLOADER_RESET`). Physical USB access can always reflash a chip without secure boot, so blocking the 1200-baud reset only removes convenience. |
+
+   The only remaining way to change the firmware is **physical USB access**. Closing that needs step 3.
+   Old NVS entries from the stock firmware (the BLE bond, AP settings) are still in flash but unused.
+   Erasing the `nvs` partition would remove them.
 3. **Optional, hard to undo:** flash encryption and secure boot v2. These burn eFuses permanently
    and can brick the device if done wrong. **Decide deliberately; don't do it casually.**
 4. **Verify:**

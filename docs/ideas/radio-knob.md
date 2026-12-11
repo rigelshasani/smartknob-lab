@@ -1,5 +1,10 @@
 # Idea: radio knob (Radio Garden-style)
 
+> **Status (2026-12-10):** v0.1 is working on the PC as `apps/radio/radio.py`. It uses the hierarchical
+> layout (Option A below: countries → stations → volume), with Radio Browser for data and ffmpeg for audio.
+> The host protocol it needed is in [../protocol.md](../protocol.md). Still to do: the globe/map UI on
+> the 7" screen, running on the Jetson, favourites, and the spatial Option B.
+
 Turn the knob to travel the world's live radio stations, with a globe or map on the 7" screen and the
 current station on the knob's round display.
 

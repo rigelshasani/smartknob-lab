@@ -12,8 +12,11 @@ Read README.md first, then the doc relevant to the task in docs/.
   (`tools/enter_bootloader.py`). The ROM bootloader then enumerates as a *different* COM/tty port.
 - The flashed stock build is NOT identical to `firmware/upstream` HEAD: it has screens ("STEPS",
   "POS 1/8", "COMING SOON") that the repo lacks. Don't assume the source fully describes the binary.
-- Since 2026-12-10 the device runs upstream built from source by `tools/build.py` (app-only flash),
-  not the factory binary. Serial log: the CDC port prints only while DTR is asserted.
+- The device runs OUR firmware `firmware/knob` (since 2026-12-10). It is USB-only by design: don't add
+  Wi-Fi/BLE/OTA back without authentication and an explicit decision. The CDC port carries the JSON
+  protocol (docs/protocol.md), so never print debug text to `Serial`. Output flows only while DTR is set.
+- After a firmware change: `python tools/build.py build firmware/knob`, `tools/enter_bootloader.py`
+  (prints the bootloader port), `build.py flash <port> firmware/knob`, then `tools/knob_selftest.py`.
 - `firmware/upstream` is a pinned reference submodule. Don't edit it; copy what we change into our own tree.
 
 ## Rules
