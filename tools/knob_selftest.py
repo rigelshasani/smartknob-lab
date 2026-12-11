@@ -35,7 +35,7 @@ def main() -> None:
         check("pulse", k.wait_for("ok"))
         k.send("bogus")
         check("unknown cmd -> error", k.wait_for("error"))
-        k.ser.write(b"{not json\n")
+        k.link.write(b"{not json\n")
         check("bad json -> error", k.wait_for("error"))
         k.send("config", width_deg=0)
         check("invalid config -> error", k.wait_for("error"))

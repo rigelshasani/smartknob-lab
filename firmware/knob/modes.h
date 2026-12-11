@@ -3,7 +3,7 @@
 #pragma once
 #include "haptics.h"
 
-enum class ModeKind : uint8_t { DEMO, SURFACE_DIAL, SLEEP };
+enum class ModeKind : uint8_t { DEMO, SURFACE_DIAL, BT_PAIR, BT_FORGET, SLEEP };
 
 struct Mode {
   const char *name;
@@ -31,6 +31,8 @@ static const Mode MODES[] = {
     {"Coarse weak", "32 positions", ModeKind::DEMO, {32, 0, DEG(8.225806452f), 0.2f, 1, 1.1f, 0}},
     // Utilities.
     {"Surface Dial", "Windows dial over USB", ModeKind::SURFACE_DIAL, {0, 0, DEG(6), 1.0f, 1, 1.1f, 0.8f}},
+    {"Bluetooth pair", "pair with a computer", ModeKind::BT_PAIR, {0, 0, DEG(10), 0, 1, 1.1f, 0}},
+    {"Forget Bluetooth", "remove all pairings", ModeKind::BT_FORGET, {0, 0, DEG(10), 0, 1, 1.1f, 0}},
     {"Sleep", "power off; press to wake", ModeKind::SLEEP, {0, 0, DEG(10), 0, 1, 1.1f, 0}},
 };
 

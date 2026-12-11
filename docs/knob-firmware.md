@@ -1,8 +1,8 @@
 # Knob firmware (`firmware/knob/`)
 
 Our firmware for the SmartKnob. It reuses the upstream hardware drivers (SimpleFOC + MT6701, GC9A01 +
-LVGL, CST816S touch) with new application code: a haptic mode gallery and a USB host protocol.
-**USB only: no Wi-Fi, Bluetooth or OTA are compiled in.**
+LVGL, CST816S touch) with new application code: a haptic mode gallery and a host protocol over USB
+or **bonded Bluetooth LE**. **No Wi-Fi or OTA are compiled in.**
 
 | File | Contents |
 |---|---|
@@ -11,6 +11,7 @@ LVGL, CST816S touch) with new application code: a haptic mode gallery and a USB 
 | `modes.h` | The built-in mode list and the mode-menu config |
 | `ui.h` | Display + LVGL: outer ring, big value, title, subtitle, hint |
 | `dial_hid.h` | USB Surface Dial HID (same descriptor as stock) |
+| `ble_link.h` | Bluetooth LE: the JSON protocol over a private GATT service, passkey pairing, bonds |
 | `knob.ino` | Input, mode menu, JSON protocol ([protocol.md](protocol.md)), sleep |
 | `knob_font_*.c` | Montserrat 20/48 px copied from LVGL 8.3.11 (MIT), renamed |
 
@@ -28,6 +29,26 @@ Build and flash: `python tools/build.py build firmware/knob`, then `flash <bootl
 Plugged into a computer, the knob never sleeps: after 2 min idle the screen dims to 10% and any
 touch brings it back. On battery alone, the backlight turns off after 60 s idle and the knob deep-sleeps
 after 10 min; the button wakes it. Choosing **Sleep** in the menu powers it down at once.
+
+## Bluetooth
+
+The knob can be used without a cable (it needs a battery for that: a 3.7 V LiPo on the battery
+connector). It talks the same protocol as over USB, so `tools/knob.py` and the radio use it
+automatically when no USB knob is found (`--ble` forces it).
+
+**Pair once:**
+1. On the knob: long press > turn to **Bluetooth pair** > click. Pairing stays open for 2 minutes.
+2. On Windows: Settings > Bluetooth & devices > **Add device** > Bluetooth > **SmartKnob**.
+   (If it isn't listed, set "Bluetooth devices discovery" to **Advanced** on the same page.)
+   On Linux: `bluetoothctl`, then `scan on`, `pair <address>`.
+3. The knob shows a **6-digit code**; type it on the computer. The knob buzzes and says "paired".
+
+**Security:** nothing can be read or sent without an encrypted, MITM-protected bond (LE Secure
+Connections, passkey). New pairings are refused unless pairing was opened on the knob itself, and
+never via the protocol. A connection that doesn't encrypt within 20 s is dropped. **Forget
+Bluetooth** in the menu removes every pairing. Checked on 2026-12-11 from an unpaired PC: the
+service is visible, notify and write fail with "Insufficient Authentication", the link is dropped
+after 18 s, and `{"cmd":"mode","index":13}` is refused.
 
 ## Built-in modes
 

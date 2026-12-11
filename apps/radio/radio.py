@@ -9,7 +9,8 @@ Controls
               double-click = back to countries  long press = volume
   Volume    : turn = 0-100                     click / long press = back to stations
 
-Usage: python apps/radio/radio.py [--port COMx] [--country DE]
+Usage: python apps/radio/radio.py [--ble | --usb] [--port COMx] [--country DE] [--device NAME]
+Uses USB if the knob is plugged in, otherwise Bluetooth; reconnects by itself if the knob goes away.
 Needs: ffmpeg on PATH, and `pip install -r apps/radio/requirements.txt`.
 """
 from __future__ import annotations
@@ -170,8 +171,9 @@ def save_state(state: dict) -> None:
 # ------------------------------------------------------------------------ App
 
 class RadioApp:
-    def __init__(self, knob: Knob, rb: RadioBrowser, start_country: str | None, device=None):
-        self.k, self.rb, self.player = knob, rb, Player(device)
+    def __init__(self, connect, rb: RadioBrowser, start_country: str | None, device=None):
+        self.connect = connect  # () -> Knob; called again to reconnect
+        self.k, self.rb, self.player = connect(), rb, Player(device)
         self.state = load_state()
         self.player.volume = self.state.get("volume", 60) / 100
         self.countries = rb.countries()
@@ -286,6 +288,26 @@ class RadioApp:
                 save_state(self.state)
                 self.show_stations()
 
+    def reconnect(self) -> None:
+        """The knob went away (unplugged, out of range, asleep). Keep playing and wait for it."""
+        print("knob disconnected; the radio keeps playing. Waiting for it to come back...", flush=True)
+        try:
+            self.k.close()
+        except Exception:
+            pass
+        while True:
+            try:
+                self.k = self.connect()
+                if self.k.hello():
+                    break
+                self.k.close()
+            except Exception:
+                pass
+            time.sleep(2)
+        print(f"knob back on {self.k.port}", flush=True)
+        {"countries": self.show_countries, "stations": self.show_stations,
+         "volume": self.show_volume}[self.view]()
+
     def tick(self) -> None:
         if self.view == "stations" and self.pending_tune_at and time.time() >= self.pending_tune_at:
             self.pending_tune_at = 0
@@ -305,8 +327,8 @@ class RadioApp:
             while True:
                 for ev in self.k.events(timeout=0.05):
                     if ev.get("ev") == "disconnected":
-                        print("knob disconnected", flush=True)
-                        return
+                        self.reconnect()
+                        break
                     self.on_event(ev)
                 self.tick()
         except KeyboardInterrupt:
@@ -324,7 +346,9 @@ def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port")
+    ap.add_argument("--port", help="serial port, or a Bluetooth address with --ble")
+    ap.add_argument("--ble", action="store_true", help="use Bluetooth even if the knob is plugged in")
+    ap.add_argument("--usb", action="store_true", help="USB only")
     ap.add_argument("--country", help="ISO code to start on, e.g. DE")
     ap.add_argument("--device", help="audio output: index or part of a name from --list-devices")
     ap.add_argument("--list-devices", action="store_true", help="list audio outputs and exit")
@@ -342,10 +366,24 @@ def main() -> None:
         print("Audio output:", sd.query_devices(device)["name"], flush=True)
     rb = RadioBrowser()
     print("Radio Browser server:", rb.base, flush=True)
-    with Knob(a.port) as k:
-        if not k.hello():
-            sys.exit("knob did not answer: is it running the knob firmware?")
-        RadioApp(k, rb, a.country, device).run()
+    transport = "ble" if a.ble else "usb" if a.usb else "auto"
+
+    def connect() -> Knob:
+        return Knob(a.port, transport)
+
+    try:
+        k = connect()
+    except RuntimeError as e:
+        sys.exit(str(e))
+    if not k.hello():
+        sys.exit("knob did not answer: is it running the knob firmware?")
+    print("Knob on", k.port, flush=True)
+    app = RadioApp(lambda: k, rb, a.country, device)
+    app.connect = connect
+    try:
+        app.run()
+    finally:
+        app.k.close()
 
 
 if __name__ == "__main__":

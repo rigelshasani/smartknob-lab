@@ -2,13 +2,14 @@
 #pragma once
 #include <Arduino.h>
 
-#define KNOB_FW_VERSION "knob 0.1.0"
+#define KNOB_FW_VERSION "knob 0.2.0"
 
 // ---- Security posture -----------------------------------------------------------------
-// This firmware talks to its host over USB only. Wi-Fi, Bluetooth and over-the-air updates
-// are not compiled in at all, so there is no network service to attack or password to leak.
-// (The upstream web server / OTA / BLE code is intentionally not ported. If wireless is ever
-// needed, add it behind authentication: see docs/security-review.md.)
+// Hosts talk to the knob over USB, or over Bluetooth LE with a bonded, encrypted link (see
+// ble_link.h): new pairings are only accepted from the knob's own menu, with a 6-digit code
+// shown on its screen. Wi-Fi and over-the-air updates are not compiled in at all.
+// Set KNOB_ENABLE_BLE to 0 for a USB-only build.
+#define KNOB_ENABLE_BLE 1
 
 // Keep the 1200-baud "touch" that reboots into the USB bootloader. Physical USB access can
 // always reflash an ESP32 without secure boot (BOOT + RESET buttons), so disabling this only

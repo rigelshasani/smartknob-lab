@@ -1,4 +1,4 @@
-"""Talk to the SmartKnob over USB (newline-delimited JSON; see docs/protocol.md).
+"""Talk to the SmartKnob over USB or Bluetooth (newline-delimited JSON; see docs/protocol.md).
 
 Library:
     from knob import Knob
@@ -13,7 +13,8 @@ CLI:
     python tools/knob.py mode 3             # switch to built-in mode 3
     python tools/knob.py tune               # live haptic tuner (type: w 15 / d 2.5 / t 3 ...)
     python tools/knob.py send '{"cmd":"pulse","strength":3}'
-Add --port COMx (Linux: /dev/ttyACM0) if auto-detection picks the wrong device.
+Uses USB when the knob is plugged in, otherwise Bluetooth (pair it once first; see PAIRING_HELP).
+Add --ble to force Bluetooth, or --port COMx (Linux: /dev/ttyACM0) to pick a USB port.
 """
 from __future__ import annotations
 
@@ -59,43 +60,155 @@ def find_port() -> str:
     raise RuntimeError("SmartKnob not found (is it plugged in and awake? press the button)")
 
 
-class Knob:
-    def __init__(self, port: str | None = None):
-        self.port = port or find_port()
+BLE_SERVICE = "8f5d0001-3c2a-4e7b-9a61-5b2c7d1e4a90"
+BLE_RX = "8f5d0002-3c2a-4e7b-9a61-5b2c7d1e4a90"  # host -> knob
+BLE_TX = "8f5d0003-3c2a-4e7b-9a61-5b2c7d1e4a90"  # knob -> host
+
+PAIRING_HELP = (
+    "Pair it once first: on the knob, long-press > 'Bluetooth pair'; then on the PC open "
+    "Settings > Bluetooth & devices > Add device > Bluetooth, pick SmartKnob and type the "
+    "6-digit code the knob shows. (Linux: bluetoothctl, then scan on / pair <address>.)")
+
+
+class _UsbLink:
+    def __init__(self, port: str, on_bytes, on_lost):
+        self.name = port
         self.ser = serial.Serial()
-        self.ser.port = self.port
-        self.ser.baudrate = 115200
-        self.ser.timeout = 0.1
+        self.ser.port, self.ser.baudrate, self.ser.timeout = port, 115200, 0.1
         self.ser.dtr = True   # the firmware only sends while DTR is asserted
         self.ser.rts = False
         self.ser.open()
-        self._events: queue.Queue = queue.Queue()
         self._stop = threading.Event()
-        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._on_bytes, self._on_lost = on_bytes, on_lost
+        self._reader = threading.Thread(target=self._loop, daemon=True)
         self._reader.start()
 
-    # -- plumbing --
-    def _read_loop(self) -> None:
-        buf = b""
+    def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                buf += self.ser.read(256)
+                data = self.ser.read(256)
             except serial.SerialException:
-                self._events.put({"ev": "disconnected"})
+                self._on_lost()
                 return
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    self._events.put(json.loads(line))
-                except ValueError:
-                    self._events.put({"ev": "log", "text": line.decode(errors="replace")})
+            if data:
+                self._on_bytes(data)
+
+    def write(self, data: bytes) -> None:
+        self.ser.write(data)
+
+    def close(self) -> None:
+        self._stop.set()
+        self._reader.join(timeout=1)
+        self.ser.close()
+
+
+class _BleLink:
+    """Bluetooth LE via bleak, run on its own asyncio loop in a background thread."""
+
+    def __init__(self, address: str | None, on_bytes, on_lost, scan_timeout: float = 10.0):
+        import asyncio
+        try:
+            import bleak  # noqa: F401
+        except ImportError:
+            raise RuntimeError("Bluetooth needs bleak: pip install bleak")
+        self._asyncio = asyncio
+        self._on_bytes, self._on_lost = on_bytes, on_lost
+        self._closing = False
+        self._loop = asyncio.new_event_loop()
+        threading.Thread(target=self._loop.run_forever, daemon=True).start()
+        try:
+            self._run(self._connect(address, scan_timeout), scan_timeout + 30)
+        except Exception:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            raise
+
+    def _run(self, coro, timeout: float):
+        return self._asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout)
+
+    async def _connect(self, address, scan_timeout) -> None:
+        from bleak import BleakClient, BleakScanner
+        if address:
+            dev = await BleakScanner.find_device_by_address(address, timeout=scan_timeout)
+        else:
+            dev = await BleakScanner.find_device_by_filter(
+                lambda d, ad: BLE_SERVICE in [u.lower() for u in ad.service_uuids], timeout=scan_timeout)
+        if dev is None:
+            raise RuntimeError("SmartKnob not found over Bluetooth (is it on and nearby? press the button). "
+                               "If it was never paired: " + PAIRING_HELP)
+        self.name = f"Bluetooth {dev.address}"
+        self.client = BleakClient(dev, disconnected_callback=lambda _c: None if self._closing else self._on_lost())
+        await self.client.connect()
+        try:
+            # The knob only allows this on an encrypted, bonded link: it fails if we never paired.
+            await self.client.start_notify(BLE_TX, lambda _h, data: self._on_bytes(bytes(data)))
+        except Exception as e:
+            await self.client.disconnect()
+            raise RuntimeError(f"the knob refused the connection ({e}). Not paired yet? " + PAIRING_HELP)
+
+    def write(self, data: bytes) -> None:
+        chunk = max(20, getattr(self.client, "mtu_size", 23) - 3)
+
+        async def send():
+            for i in range(0, len(data), chunk):
+                await self.client.write_gatt_char(BLE_RX, data[i:i + chunk], response=True)
+        self._run(send(), 10)
+
+    def close(self) -> None:
+        self._closing = True
+        try:
+            if self.client.is_connected:
+                self._run(self.client.disconnect(), 5)
+        except Exception:
+            pass
+        self._loop.call_soon_threadsafe(self._loop.stop)
+
+
+class Knob:
+    """A SmartKnob over USB or Bluetooth.
+
+    transport: "auto" (USB if one answers, else Bluetooth), "usb" or "ble".
+    port: a serial port for USB, or a Bluetooth address for BLE (optional for both).
+    """
+
+    def __init__(self, port: str | None = None, transport: str = "auto"):
+        self._events: queue.Queue = queue.Queue()
+        self._buf = b""
+        if transport == "usb" or (transport == "auto" and port and not _looks_like_ble_address(port)):
+            self.link = _UsbLink(port or find_port(), self._on_bytes, self._on_lost)
+        elif transport == "ble":
+            self.link = _BleLink(port, self._on_bytes, self._on_lost)
+        else:
+            try:
+                usb_port = find_port()
+            except RuntimeError:
+                usb_port = None
+            if usb_port:
+                self.link = _UsbLink(usb_port, self._on_bytes, self._on_lost)
+            else:
+                self.link = _BleLink(port, self._on_bytes, self._on_lost)
+        self.port = self.link.name
+
+    # -- plumbing --
+    def _on_lost(self) -> None:
+        self._events.put({"ev": "disconnected"})
+
+    def _on_bytes(self, data: bytes) -> None:
+        self._buf += data
+        while b"\n" in self._buf:
+            line, self._buf = self._buf.split(b"\n", 1)
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                self._events.put(json.loads(line))
+            except ValueError:
+                self._events.put({"ev": "log", "text": line.decode(errors="replace")})
+
+    def _write_msg(self, msg: dict) -> None:
+        self.link.write((json.dumps(msg) + "\n").encode())
 
     def send(self, cmd: str, **fields) -> None:
-        msg = {"cmd": cmd, **{k: v for k, v in fields.items() if v is not None}}
-        self.ser.write((json.dumps(msg) + "\n").encode())
+        self._write_msg({"cmd": cmd, **{k: v for k, v in fields.items() if v is not None}})
 
     def events(self, timeout: float | None = None):
         """Yield events forever (or until `timeout` seconds pass with none)."""
@@ -119,7 +232,7 @@ class Knob:
     # -- commands --
     def hello(self) -> dict | None:
         self.send("hello")
-        return self.wait_for("hello")
+        return self.wait_for("hello", timeout=4.0)
 
     def mode(self, index: int) -> None:
         self.send("mode", index=index)
@@ -135,7 +248,7 @@ class Knob:
         msg = {"cmd": "text", **{k: v for k, v in fields.items() if v is not None}}
         if clear_value:
             msg["value"] = None
-        self.ser.write((json.dumps(msg) + "\n").encode())
+        self._write_msg(msg)
 
     def pulse(self, strength: float = 2.0) -> None:
         self.send("pulse", strength=strength)
@@ -147,15 +260,17 @@ class Knob:
         self.send("release")
 
     def close(self) -> None:
-        self._stop.set()
-        self._reader.join(timeout=1)
-        self.ser.close()
+        self.link.close()
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
         self.close()
+
+
+def _looks_like_ble_address(s: str) -> bool:
+    return s.count(":") == 5 or (s.count("-") == 4 and len(s) == 36)  # MAC, or a macOS UUID
 
 
 # ---------------------------------------------------------------------------- CLI
@@ -214,7 +329,9 @@ def cmd_tune(k: Knob) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port")
+    ap.add_argument("--port", help="serial port, or a Bluetooth address with --ble")
+    ap.add_argument("--ble", action="store_true", help="connect over Bluetooth even if USB is plugged in")
+    ap.add_argument("--usb", action="store_true", help="USB only")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("monitor")
     sub.add_parser("modes")
@@ -225,7 +342,7 @@ def main() -> None:
     s.add_argument("json")
     a = ap.parse_args()
 
-    with Knob(a.port) as k:
+    with Knob(a.port, "ble" if a.ble else "usb" if a.usb else "auto") as k:
         if a.cmd == "monitor":
             print(f"listening on {k.port} (Ctrl+C to stop)")
             info = k.hello()
@@ -248,7 +365,7 @@ def main() -> None:
         elif a.cmd == "tune":
             cmd_tune(k)
         elif a.cmd == "send":
-            k.ser.write((a.json.strip() + "\n").encode())
+            k.link.write((a.json.strip() + "\n").encode())
             for ev in k.events(timeout=1.0):
                 print(ev)
 

@@ -19,7 +19,7 @@ and use it as an input device in other projects.
 | Stock firmware behaviour mapped | done, see [docs/stock-firmware.md](docs/stock-firmware.md) |
 | Security review | preliminary, see [docs/security-review.md](docs/security-review.md) |
 | Build from source with pinned toolchain (`tools/build.py`) | done: upstream builds and is **running on the device** (2026-12-10) |
-| Our firmware: USB-only (no Wi-Fi/BT/OTA), haptic mode gallery | done, **running on the device**, see [docs/knob-firmware.md](docs/knob-firmware.md) |
+| Our firmware: USB + bonded Bluetooth (no Wi-Fi/OTA), haptic mode gallery | done, **running on the device**, see [docs/knob-firmware.md](docs/knob-firmware.md) |
 | Host protocol (JSON over USB) + Python client | done, see [docs/protocol.md](docs/protocol.md), `tools/knob.py` |
 | Knob Radio (Radio Browser + ffmpeg) | working on the PC, see `apps/radio/` |
 | Feel tuning, rotation direction, touch | waiting on hands-on testing |

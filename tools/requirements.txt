@@ -1,3 +1,4 @@
 pyserial>=3.5
 esptool>=5.0
 hidapi>=0.14
+bleak

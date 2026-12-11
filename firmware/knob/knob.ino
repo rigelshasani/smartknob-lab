@@ -1,5 +1,5 @@
 // MaTouch SmartKnob firmware: haptic mode gallery + USB host protocol.
-// USB only: no Wi-Fi, Bluetooth or OTA (see config.h). Protocol: docs/protocol.md.
+// Host link over USB or bonded Bluetooth LE; no Wi-Fi or OTA (see config.h). Protocol: docs/protocol.md.
 #include <Wire.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
@@ -11,6 +11,9 @@
 #include "modes.h"
 #include "ui.h"
 #include "dial_hid.h"
+#if KNOB_ENABLE_BLE
+#include "ble_link.h"
+#endif
 
 // ---- State -------------------------------------------------------------------------------
 static Preferences prefs;
@@ -24,6 +27,10 @@ static bool host_value_set = false;
 static uint8_t brightness = DEFAULT_BRIGHTNESS;
 static uint32_t last_activity = 0;
 static bool dimmed = false;
+static bool host_via_ble = false;   // the host that took control is on Bluetooth
+static bool cmd_from_ble = false;   // source of the command being handled
+static bool pairing_ui = false;     // pairing screen is showing
+static uint32_t pairing_ui_close_at = 0;
 
 static int32_t last_position = INT32_MIN;
 static float last_sub = 0;
@@ -35,8 +42,13 @@ static OneButton touch_button; // driven from the touch panel (tap in the centre
 
 // ---- Host output -------------------------------------------------------------------------
 static void emit(JsonDocument &doc) {
-  serializeJson(doc, Serial);
-  Serial.print('\n');
+  char buf[600];
+  size_t n = serializeJson(doc, buf, sizeof(buf) - 1);
+  buf[n++] = '\n';
+  Serial.write((const uint8_t *)buf, n);
+#if KNOB_ENABLE_BLE
+  ble_send(buf, n);
+#endif
 }
 
 static void emit_simple(const char *ev, const char *key = nullptr, const char *val = nullptr) {
@@ -86,12 +98,23 @@ static void apply_config(const KnobConfig &c) {
   ui_dirty = true;
 }
 
+static void start_pairing_ui();
+static void forget_bluetooth_ui();
+
 static void select_mode(int i, bool announce = true) {
   i = constrain(i, 0, NUM_MODES - 1);
   in_menu = false;
   host_mode = false;
   if (MODES[i].kind == ModeKind::SLEEP) {
     go_to_sleep();
+    return;
+  }
+  if (MODES[i].kind == ModeKind::BT_PAIR) {
+    start_pairing_ui();
+    return;
+  }
+  if (MODES[i].kind == ModeKind::BT_FORGET) {
+    forget_bluetooth_ui();
     return;
   }
   mode_index = i;
@@ -122,7 +145,12 @@ static void close_menu_without_change() {
 
 // ---- Display value text -----------------------------------------------------------------
 static void format_value(char *buf, size_t n, int32_t pos, float sub) {
-  if (in_menu) {
+  if (pairing_ui) {
+#if KNOB_ENABLE_BLE
+    if (ble_passkey) snprintf(buf, n, "%06lu", (unsigned long)ble_passkey);
+    else snprintf(buf, n, "%s", ble_ev_paired ? "OK" : "...");
+#endif
+  } else if (in_menu) {
     snprintf(buf, n, "%d", pos + 1);
   } else if (host_mode && host_value_set) {
     snprintf(buf, n, "%s", host_value.c_str());
@@ -143,7 +171,9 @@ static void handle_knob_state() {
   if (last_position != INT32_MIN && s.current_position != last_position) {
     int32_t delta = s.current_position - last_position;
     activity();
-    if (in_menu) {
+    if (pairing_ui) {
+      // turning does nothing on the pairing screen
+    } else if (in_menu) {
       int i = constrain(s.current_position, 0, NUM_MODES - 1);
       ui_set_text(nullptr, MODES[i].name, MODES[i].hint);
     } else {
@@ -174,8 +204,14 @@ static void handle_knob_state() {
 }
 
 // ---- Buttons -----------------------------------------------------------------------------
+static void end_pairing_ui();
+
 static void on_click() {
   activity();
+  if (pairing_ui) {
+    end_pairing_ui();
+    return;
+  }
   if (in_menu) {
     select_mode(constrain(last_position, 0, NUM_MODES - 1));
     return;
@@ -185,13 +221,15 @@ static void on_click() {
 
 static void on_double_click() {
   activity();
-  if (!in_menu) emit_simple("button", "type", "double");
+  if (!in_menu && !pairing_ui) emit_simple("button", "type", "double");
 }
 
 static void on_long_press() {
   activity();
   haptics_pulse(2.5f);
-  if (in_menu) {
+  if (pairing_ui) {
+    end_pairing_ui();
+  } else if (in_menu) {
     close_menu_without_change();
   } else if (host_mode) {
     emit_simple("button", "type", "long"); // the host owns the knob; let it decide
@@ -207,7 +245,7 @@ static void poll_button_edges() {
   button_was_down = down;
   activity();
   if (down) haptics_pulse(2.0f); // tactile "press" click
-  if (!in_menu) {
+  if (!in_menu && !pairing_ui) {
     emit_simple("button", "type", down ? "down" : "up");
     if (!host_mode && MODES[mode_index].kind == ModeKind::SURFACE_DIAL) surface_dial.send(down, 0);
   }
@@ -239,11 +277,22 @@ static void handle_command(JsonDocument &in) {
     out["mode"] = host_mode ? -1 : mode_index;
     JsonArray m = out["modes"].to<JsonArray>();
     for (int i = 0; i < NUM_MODES; i++) m.add(MODES[i].name);
+#if KNOB_ENABLE_BLE
+    JsonObject bt = out["bt"].to<JsonObject>();
+    bt["connected"] = (bool)ble_secure;
+    bt["bonded"] = ble_bonded_count();
+    bt["via"] = cmd_from_ble ? "ble" : "usb";
+#endif
     emit(out);
   } else if (!strcmp(cmd, "ping")) {
     emit_simple("pong");
   } else if (!strcmp(cmd, "mode")) {
-    select_mode(ji(in["index"], mode_index));
+    int i = constrain(ji(in["index"], mode_index), 0, NUM_MODES - 1);
+    if (MODES[i].kind == ModeKind::BT_PAIR || MODES[i].kind == ModeKind::BT_FORGET) {
+      emit_simple("error", "msg", "bluetooth pairing is only allowed from the knob itself");
+      return;
+    }
+    select_mode(i);
   } else if (!strcmp(cmd, "config")) {
     // Host takes control. Unspecified fields default to a pleasant clicky unbounded knob.
     KnobConfig c;
@@ -259,7 +308,9 @@ static void handle_command(JsonDocument &in) {
       return;
     }
     in_menu = false;
+    if (pairing_ui) end_pairing_ui();
     host_mode = true;
+    host_via_ble = cmd_from_ble;
     if (in["title"].is<const char *>()) host_title = in["title"].as<const char *>();
     if (in["sub"].is<const char *>()) host_sub = in["sub"].as<const char *>();
     if (in["hint"].is<const char *>()) host_hint = in["hint"].as<const char *>();
@@ -295,24 +346,106 @@ static void handle_command(JsonDocument &in) {
   }
 }
 
-static String rx_line;
-static void poll_serial() {
-  while (Serial.available()) {
-    char c = Serial.read();
-    if (c == '\n' || c == '\r') {
-      if (rx_line.length()) {
-        JsonDocument in;
-        if (deserializeJson(in, rx_line) == DeserializationError::Ok) {
-          handle_command(in);
-        } else {
-          emit_simple("error", "msg", "bad json");
-        }
-        rx_line = "";
-      }
-    } else if (rx_line.length() < 512) {
-      rx_line += c;
-    }
+static void handle_line(String &line, bool from_ble) {
+  JsonDocument in;
+  cmd_from_ble = from_ble;
+  if (deserializeJson(in, line) == DeserializationError::Ok) {
+    handle_command(in);
+  } else {
+    emit_simple("error", "msg", "bad json");
   }
+  cmd_from_ble = false;
+  line = "";
+}
+
+static void feed_char(String &line, char c, bool from_ble) {
+  if (c == '\n' || c == '\r') {
+    if (line.length()) handle_line(line, from_ble);
+  } else if (line.length() < 512) {
+    line += c;
+  }
+}
+
+static String usb_line, ble_line;
+static void poll_serial() {
+  while (Serial.available()) feed_char(usb_line, Serial.read(), false);
+#if KNOB_ENABLE_BLE
+  for (int c; (c = ble_read_byte()) >= 0;) feed_char(ble_line, (char)c, true);
+#endif
+}
+
+// ---- Bluetooth pairing screen -----------------------------------------------------------
+static void start_pairing_ui() {
+#if KNOB_ENABLE_BLE
+  in_menu = false;
+  host_mode = false;
+  pairing_ui = true;
+  pairing_ui_close_at = 0;
+  ble_open_pairing();
+  ui_set_text("Bluetooth", "on PC: add device", "SmartKnob | click: cancel");
+  apply_config({0, 0, DEG(10), 0, 1, 1.1f, 0});
+  emit_simple("bt", "state", "pairing");
+#else
+  select_mode(mode_index, false);
+#endif
+}
+
+static void end_pairing_ui() {
+#if KNOB_ENABLE_BLE
+  ble_close_pairing();
+#endif
+  pairing_ui = false;
+  select_mode(mode_index, false);
+}
+
+static void forget_bluetooth_ui() {
+#if KNOB_ENABLE_BLE
+  int n = ble_forget_all();
+  char sub[32];
+  snprintf(sub, sizeof(sub), "removed %d pairing%s", n, n == 1 ? "" : "s");
+  ui_set_text("Bluetooth", sub, "");
+  ui_set_value("");
+  haptics_pulse(2.0f);
+  emit_simple("bt", "state", "forgotten");
+  delay(1500);
+#endif
+  select_mode(mode_index, false);
+}
+
+static void poll_bluetooth() {
+#if KNOB_ENABLE_BLE
+  ble_poll();
+  if (ble_ev_disconnected) {
+    ble_ev_disconnected = false;
+    if (host_mode && host_via_ble) select_mode(mode_index, false); // its app went away
+  }
+  if (!pairing_ui) return;
+  activity(); // keep the screen bright while pairing
+  if (ble_ev_passkey) {
+    ble_ev_passkey = false;
+    ui_set_text(nullptr, "type this code on the PC", "click: cancel");
+    haptics_pulse(2.0f);
+    ui_dirty = true;
+  }
+  if (ble_ev_paired && !pairing_ui_close_at) {
+    ble_close_pairing();
+    ble_passkey = 0;
+    ui_set_text("Bluetooth", "paired", "");
+    haptics_pulse(3.0f);
+    emit_simple("bt", "state", "paired");
+    ui_dirty = true;
+    pairing_ui_close_at = millis() + 2000;
+  }
+  if (ble_ev_pair_failed && !pairing_ui_close_at) {
+    ble_ev_pair_failed = false;
+    ble_passkey = 0;
+    ui_set_text("Bluetooth", "pairing failed", "try again from the menu");
+    ui_dirty = true;
+    pairing_ui_close_at = millis() + 2500;
+  }
+  if (!ble_pairing && !pairing_ui_close_at) pairing_ui_close_at = millis(); // window timed out
+  if (pairing_ui_close_at && (int32_t)(millis() - pairing_ui_close_at) > 0) end_pairing_ui();
+#endif
 }
 
 // ---- Setup / main loop -------------------------------------------------------------------
@@ -360,6 +493,9 @@ void setup() {
   touch_button.setPressMs(700);
 
   haptics_begin();
+#if KNOB_ENABLE_BLE
+  ble_begin();
+#endif
   select_mode(mode_index, false);
   last_activity = millis();
   emit_simple("boot", "fw", KNOB_FW_VERSION);
@@ -369,6 +505,7 @@ void loop() {
   static uint32_t last_touch_poll = 0;
   handle_knob_state();
   poll_serial();
+  poll_bluetooth();
   poll_button_edges();
   button.tick();
   if (millis() - last_touch_poll >= 20) {

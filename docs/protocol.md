@@ -1,8 +1,15 @@
 # Knob ↔ host protocol (firmware `knob`)
 
-Transport: the knob's USB CDC serial port (`303A:1001`, the interface that isn't the HID).
-The baud rate is irrelevant. **The host must assert DTR** (pyserial does by default); the
-firmware drops output while DTR is low.
+Two transports carry the same protocol; events go to both.
+
+- **USB:** the knob's CDC serial port (`303A:1001`, the interface that isn't the HID). The baud rate
+  is irrelevant. **The host must assert DTR** (pyserial does by default); the firmware drops output
+  while DTR is low.
+- **Bluetooth LE:** name `SmartKnob`, service `8f5d0001-3c2a-4e7b-9a61-5b2c7d1e4a90`. Write commands to
+  `8f5d0002-…` (RX), subscribe to notifications on `8f5d0003-…` (TX). Lines may be split across
+  writes/notifications; reassemble on `\n`. Every characteristic needs an **encrypted, bonded link**,
+  so pair first (see [knob-firmware.md](knob-firmware.md#bluetooth)). If a Bluetooth host has taken
+  control and disconnects, the knob returns to its own mode.
 
 Framing: one JSON object per line (`\n`), in both directions. Lines that aren't JSON
 should be ignored. Python client: `tools/knob.py` (`Knob` class).
@@ -11,9 +18,9 @@ should be ignored. Python client: `tools/knob.py` (`Knob` class).
 
 | `cmd` | Fields | Effect |
 |---|---|---|
-| `hello` (alias `info`) | none | Replies `{"ev":"hello","fw":..,"mode":i,"modes":[names]}`. `mode` is −1 while the host is in control. |
+| `hello` (alias `info`) | none | Replies `{"ev":"hello","fw":..,"mode":i,"modes":[names],"bt":{"connected":b,"bonded":n,"via":"usb"/"ble"}}`. `mode` is −1 while the host is in control. |
 | `ping` | none | Replies `{"ev":"pong"}` |
-| `mode` | `index` | Switch to built-in mode *index* and give control back to the knob |
+| `mode` | `index` | Switch to built-in mode *index* and give control back to the knob. The Bluetooth pair/forget entries are refused: they only work from the knob itself. |
 | `config` | `positions` (0 = unbounded, 1 = spring, N = 0..N−1), `position`, `width_deg`, `detent`, `endstop`, `snap`, `tick`, `title`, `sub`, `hint` | **The host takes control**: sets the haptics and screen text. Every field is optional. Defaults: unbounded, 12°, detent 2.0, end stop 1.5, snap 1.1, tick 1.5. Replies `ok`. |
 | `text` | `title`, `sub`, `hint`, `value` | Update the screen text. `value` replaces the big centre number; `"value": null` shows the position again. Replies `ok`. |
 | `pulse` | `strength` (0–5, default 2) | Play one haptic click. Replies `ok`. |
@@ -32,6 +39,7 @@ Errors reply `{"ev":"error","msg":"..."}` (`unknown cmd`, `bad json`, invalid co
 | `mode` | `index`, `name` | A built-in mode was selected (on the device or by `mode`) |
 | `menu` | `state`: `open` / `closed` | Mode menu opened, or closed without a change |
 | `sleep` | none | About to deep-sleep |
+| `bt` | `state`: `pairing` / `paired` / `forgotten` | Bluetooth pairing window opened, a new computer paired, or all pairings removed |
 | `ok` / `error` / `hello` / `pong` | | Replies, see above |
 
 ## Haptic parameters, by feel

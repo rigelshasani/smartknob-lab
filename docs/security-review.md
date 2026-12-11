@@ -67,10 +67,10 @@ source closes that gap. A network capture while the Wi-Fi page is open would add
    | S1 unauthenticated OTA | **Gone.** There is no OTA code. |
    | S2 open access point | **Gone.** There is no Wi-Fi. |
    | S3 credentials in cleartext | **Gone.** No credentials are stored or logged. |
-   | S5 BLE "just works" | **Gone.** There is no Bluetooth. |
+   | S5 BLE "just works" | **Fixed (2026-12-11).** Bluetooth is back for wireless use, but bonded only: LE Secure Connections with a passkey shown on the knob, pairing only from the knob's menu, all data needs an encrypted MITM-protected link. See [knob-firmware.md](knob-firmware.md#bluetooth). |
    | S6 file upload | **Gone.** |
    | S7 stack overflow | **Gone.** The code isn't ported. |
-   | S4 no flash encryption | Unchanged. Only matters with physical access; nothing secret is stored any more. |
+   | S4 no flash encryption | Unchanged. Only matters with physical access. The only secrets stored are Bluetooth bond keys; someone holding the knob could extract them and pose as the paired PC to the knob (which only lets them drive the knob's screen and haptics). "Forget Bluetooth" revokes them. |
    | S8 USB bootloader | Unchanged by choice (`KNOB_ALLOW_USB_BOOTLOADER_RESET`). Physical USB access can always reflash a chip without secure boot, so blocking the 1200-baud reset only removes convenience. |
 
    The only remaining way to change the firmware is **physical USB access**. Closing that needs step 3.
