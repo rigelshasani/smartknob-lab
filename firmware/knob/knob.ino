@@ -417,7 +417,25 @@ static void forget_bluetooth_ui() {
 static void poll_bluetooth() {
 #if KNOB_ENABLE_BLE
   ble_poll();
+  // Link diagnostics for the host (USB and, if still up, Bluetooth).
+  if (ble_ev_connected) {
+    ble_ev_connected = false;
+    emit_simple("bt", "state", "connected");
+  }
+  if (ble_ev_auth) {
+    ble_ev_auth = false;
+    JsonDocument d;
+    d["ev"] = "bt";
+    d["state"] = ble_last_auth_ok ? "encrypted" : "auth-failed";
+    if (!ble_last_auth_ok) d["reason"] = ble_last_auth_reason;
+    emit(d);
+  }
   if (ble_ev_disconnected) {
+    JsonDocument d;
+    d["ev"] = "bt";
+    d["state"] = "disconnected";
+    d["reason"] = ble_disconnect_reason;
+    emit(d);
     ble_ev_disconnected = false;
     if (host_mode && host_via_ble) select_mode(mode_index, false); // its app went away
   }

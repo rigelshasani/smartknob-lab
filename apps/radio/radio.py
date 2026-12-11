@@ -325,7 +325,9 @@ class RadioApp:
 
     def reconnect(self) -> None:
         """The knob went away (unplugged, out of range, asleep). Keep playing and wait for it."""
-        print("knob disconnected; the radio keeps playing. Waiting for it to come back...", flush=True)
+        why = getattr(self.k.link, "last_error", "")
+        print(f"knob disconnected{f' ({why})' if why else ''}; the radio keeps playing. "
+              "Waiting for it to come back...", flush=True)
         try:
             self.k.close()
         except Exception:

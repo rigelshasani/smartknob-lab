@@ -112,8 +112,10 @@ class _BleLink:
         except ImportError:
             raise RuntimeError("Bluetooth needs bleak: pip install bleak")
         self._asyncio = asyncio
-        self._on_bytes, self._on_lost = on_bytes, on_lost
+        self._on_bytes, self._on_lost_cb = on_bytes, on_lost
         self._closing = False
+        self._lost = False
+        self.last_error = ""
         self._loop = asyncio.new_event_loop()
         threading.Thread(target=self._loop.run_forever, daemon=True).start()
         try:
@@ -136,28 +138,66 @@ class _BleLink:
             raise RuntimeError("SmartKnob not found over Bluetooth (is it on and nearby? press the button). "
                                "If it was never paired: " + PAIRING_HELP)
         self.name = f"Bluetooth {dev.address}"
-        self.client = BleakClient(dev, disconnected_callback=lambda _c: None if self._closing else self._on_lost())
-        await self.client.connect()
+        # Windows can answer from a stale cache and report "connected" without a real link
+        # (seen 2026-12-11); always discover services from the device itself.
+        self.client = BleakClient(dev, disconnected_callback=lambda _c: self._mark_lost("link dropped"),
+                                  winrt={"use_cached_services": False})
+        await self._asyncio.wait_for(self.client.connect(), 20)
         try:
             # The knob only allows this on an encrypted, bonded link: it fails if we never paired.
-            await self.client.start_notify(BLE_TX, lambda _h, data: self._on_bytes(bytes(data)))
+            await self._asyncio.wait_for(
+                self.client.start_notify(BLE_TX, lambda _h, data: self._on_bytes(bytes(data))), 10)
         except Exception as e:
-            await self.client.disconnect()
+            try:
+                await self.client.disconnect()
+            except Exception:
+                pass
+            if isinstance(e, self._asyncio.TimeoutError):
+                raise RuntimeError("the knob didn't answer over Bluetooth (link timed out); retrying usually helps")
             raise RuntimeError(f"the knob refused the connection ({e}). Not paired yet? " + PAIRING_HELP)
+        self._outbox = self._asyncio.Queue()
+        self._writer = self._asyncio.ensure_future(self._write_loop())
+
+    def _mark_lost(self, why: str) -> None:
+        if self._closing or self._lost:
+            return
+        self._lost = True
+        self.last_error = why
+        self._on_lost_cb()
+
+    async def _write_loop(self) -> None:
+        """Send queued messages in order. Write-without-response (the link is still encrypted):
+        no round trip per message, so a slow moment never blocks the caller."""
+        chunk = max(20, getattr(self.client, "mtu_size", 23) - 3)
+        while True:
+            data = await self._outbox.get()
+            try:
+                for i in range(0, len(data), chunk):
+                    await self._asyncio.wait_for(
+                        self.client.write_gatt_char(BLE_RX, data[i:i + chunk], response=False), 5)
+            except Exception as e:
+                self._mark_lost(f"write failed: {type(e).__name__} {e}".strip())
+                return
 
     def write(self, data: bytes) -> None:
-        chunk = max(20, getattr(self.client, "mtu_size", 23) - 3)
-
-        async def send():
-            for i in range(0, len(data), chunk):
-                await self.client.write_gatt_char(BLE_RX, data[i:i + chunk], response=True)
-        self._run(send(), 10)
+        """Queue a message; never blocks. A failure is reported as a "disconnected" event."""
+        if self._lost:
+            return
+        self._loop.call_soon_threadsafe(self._outbox.put_nowait, data)
 
     def close(self) -> None:
         self._closing = True
+
+        async def shutdown():
+            if getattr(self, "_writer", None):
+                self._writer.cancel()
+            try:
+                if self.client.is_connected:
+                    await self.client.disconnect()
+            except Exception:
+                pass
         try:
-            if self.client.is_connected:
-                self._run(self.client.disconnect(), 5)
+            self._run(shutdown(), 5)
         except Exception:
             pass
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -231,8 +271,12 @@ class Knob:
 
     # -- commands --
     def hello(self) -> dict | None:
-        self.send("hello")
-        return self.wait_for("hello", timeout=4.0)
+        for _ in range(2):  # once more: a reply sent while a Bluetooth link settles can be lost
+            self.send("hello")
+            reply = self.wait_for("hello", timeout=3.0)
+            if reply:
+                return reply
+        return None
 
     def mode(self, index: int) -> None:
         self.send("mode", index=index)

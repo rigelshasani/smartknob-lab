@@ -45,6 +45,12 @@ static volatile bool ble_ev_passkey = false;
 static volatile bool ble_ev_paired = false;
 static volatile bool ble_ev_pair_failed = false;
 static volatile bool ble_ev_disconnected = false;
+static volatile bool ble_ev_connected = false;
+static volatile int ble_disconnect_reason = 0;  // esp_gatt_conn_reason_t (HCI reason code)
+static volatile int ble_auth_events = 0;        // reported to the host as diagnostics
+static volatile bool ble_ev_auth = false;
+static volatile bool ble_last_auth_ok = false;
+static volatile int ble_last_auth_reason = 0;
 
 static int ble_bonded_count() { return esp_ble_get_bond_device_num(); }
 
@@ -55,8 +61,10 @@ class KnobServerCallbacks : public BLEServerCallbacks {
     // Don't clear ble_secure here: a bonded host (Windows) can finish encrypting before this
     // GATT callback runs, so the flag is only cleared on disconnect.
     ble_connected = true;
+    ble_ev_connected = true;
   }
-  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *) override {
+  void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *p) override {
+    ble_disconnect_reason = p->disconnect.reason;
     ble_connected = false;
     ble_secure = false;
     if (ble_tx_cccd) ble_tx_cccd->setNotifications(false); // a new link must subscribe again
@@ -74,6 +82,10 @@ class KnobSecurityCallbacks : public BLESecurityCallbacks {
   bool onConfirmPIN(uint32_t) override { return false; } // numeric comparison not offered
   bool onSecurityRequest() override { return ble_pairing; } // refuse new pairings unless opened
   void onAuthenticationComplete(esp_ble_auth_cmpl_t r) override {
+    ble_auth_events++;
+    ble_last_auth_ok = r.success;
+    ble_last_auth_reason = r.fail_reason;
+    ble_ev_auth = true;
     if (r.success) {
       ble_secure = true;
       if (ble_pairing && ble_passkey) ble_ev_paired = true; // a new bond, not a reconnect
@@ -145,10 +157,12 @@ static void ble_send(const char *data, size_t len) {
   if (!ble_connected || !ble_secure || !ble_tx_cccd || !ble_tx_cccd->getNotifications()) return;
   size_t chunk = ble_server->getPeerMTU(ble_conn_id);
   chunk = chunk > 3 ? chunk - 3 : 20;
+  const bool many = len > chunk * 3; // e.g. right after connecting, before the MTU is raised
   for (size_t off = 0; off < len; off += chunk) {
     size_t n = min(chunk, len - off);
     ble_tx->setValue((uint8_t *)data + off, n);
     ble_tx->notify();
+    if (many) delay(4); // let the stack drain; a burst of small notifications gets dropped
   }
 }
 
