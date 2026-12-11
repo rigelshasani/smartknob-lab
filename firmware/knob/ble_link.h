@@ -37,6 +37,10 @@ static volatile bool ble_secure = false;       // link encrypted with an authent
 static volatile uint16_t ble_conn_id = 0;
 static volatile uint32_t ble_connected_at = 0;
 static volatile bool ble_pairing = false;      // pairing window open
+// Bluetooth is only used when no computer is on USB (battery or wall charger). The PC's
+// Bluetooth adapter may also carry the user's mouse and keyboard, so the knob stays off the air
+// whenever it doesn't need it, advertises slowly, and asks for a relaxed connection.
+static volatile bool ble_radio_wanted = false; // off until we know no computer is on USB
 static uint32_t ble_pairing_until = 0;
 
 // Events for the main loop (set from the Bluetooth task).
@@ -55,7 +59,10 @@ static volatile int ble_last_auth_reason = 0;
 static int ble_bonded_count() { return esp_ble_get_bond_device_num(); }
 
 class KnobServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *p) override {
+  void onConnect(BLEServer *s, esp_ble_gatts_cb_param_t *p) override {
+    // Relaxed link: 45-75 ms interval, may skip 4 events when idle, 6 s supervision timeout.
+    // Plenty for a knob (a few small messages per turn), and light on the computer's adapter.
+    s->updateConnParams(p->connect.remote_bda, 36, 60, 4, 600);
     ble_conn_id = p->connect.conn_id;
     ble_connected_at = millis();
     // Don't clear ble_secure here: a bonded host (Windows) can finish encrypting before this
@@ -69,7 +76,7 @@ class KnobServerCallbacks : public BLEServerCallbacks {
     ble_secure = false;
     if (ble_tx_cccd) ble_tx_cccd->setNotifications(false); // a new link must subscribe again
     ble_ev_disconnected = true;
-    BLEDevice::startAdvertising();
+    if (ble_radio_wanted) BLEDevice::startAdvertising();
   }
 };
 
@@ -149,7 +156,9 @@ static void ble_begin() {
   sr.setName(KNOB_BLE_NAME);
   adv->setAdvertisementData(ad);
   adv->setScanResponseData(sr);
-  BLEDevice::startAdvertising();
+  adv->setMinInterval(1280); // 0.8 s (units of 0.625 ms): slow, quiet advertising
+  adv->setMaxInterval(1760); // 1.1 s
+  if (ble_radio_wanted) BLEDevice::startAdvertising();
 }
 
 // Send bytes to the host, if one is bonded, connected and subscribed.
@@ -193,6 +202,18 @@ static int ble_forget_all() {
   }
   if (ble_connected) ble_server->disconnect(ble_conn_id);
   return n;
+}
+
+// Turn advertising (and any link) on or off; called when USB comes and goes.
+static void ble_set_wanted(bool wanted) {
+  if (wanted == ble_radio_wanted) return;
+  ble_radio_wanted = wanted;
+  if (wanted) {
+    BLEDevice::startAdvertising();
+  } else {
+    BLEDevice::getAdvertising()->stop();
+    if (ble_connected && !ble_pairing) ble_server->disconnect(ble_conn_id);
+  }
 }
 
 // Housekeeping from the main loop.

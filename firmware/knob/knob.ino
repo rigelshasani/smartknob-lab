@@ -428,6 +428,7 @@ static void start_pairing_ui() {
   pairing_ui = true;
   pairing_ui_close_at = 0;
   ble_open_pairing();
+  ble_set_wanted(true);
   ui_set_text("Bluetooth", "on PC: add device", "SmartKnob | click: cancel");
   apply_config({0, 0, DEG(10), 0, 1, 1.1f, 0});
   emit_simple("bt", "state", "pairing");
@@ -469,6 +470,15 @@ static void poll_usb_host() {
 
 static void poll_bluetooth() {
 #if KNOB_ENABLE_BLE
+  // Off the air while a computer has us on USB, except while pairing (opened by hand).
+  static uint32_t usb_change_at = 0;
+  static bool last_on_usb = false;
+  const bool on_usb = (bool)USB;
+  if (on_usb != last_on_usb) {
+    last_on_usb = on_usb;
+    usb_change_at = millis();
+  }
+  if (millis() - usb_change_at > 3000) ble_set_wanted(!on_usb || ble_pairing); // debounce
   ble_poll();
   // Link diagnostics for the host (USB and, if still up, Bluetooth).
   if (ble_ev_connected) {

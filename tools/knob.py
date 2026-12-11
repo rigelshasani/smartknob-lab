@@ -105,7 +105,7 @@ class _UsbLink:
 class _BleLink:
     """Bluetooth LE via bleak, run on its own asyncio loop in a background thread."""
 
-    def __init__(self, address: str | None, on_bytes, on_lost, scan_timeout: float = 10.0):
+    def __init__(self, address: str | None, on_bytes, on_lost, scan_timeout: float = 6.0):
         import asyncio
         try:
             import bleak  # noqa: F401

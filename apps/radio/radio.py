@@ -496,8 +496,8 @@ class RadioApp:
         tries = 0
         while True:
             # USB is cheap to check, so every few seconds. A Bluetooth search shares the PC's
-            # adapter with other devices (mouse, keyboard), so only every 30 s.
-            use_ble = tries % 10 == 9
+            # adapter with other devices (mouse, keyboard), so only once a minute, and briefly.
+            use_ble = tries % 20 == 19
             tries += 1
             try:
                 self.k = self.connect(None if use_ble else "usb")
