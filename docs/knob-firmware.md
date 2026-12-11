@@ -25,8 +25,9 @@ Build and flash: `python tools/build.py build firmware/knob`, then `flash <bootl
 | Click / double-click | Sent to the host as events; in the menu, click selects |
 | Press | A tactile click is played on every press |
 
-The screen dims after 60 s idle. The knob deep-sleeps after 10 min idle **only if no program has its USB
-port open**, and the button wakes it. Choosing **Sleep** in the menu powers it down at once.
+Plugged into a computer, the knob never sleeps: after 2 min idle the screen dims to 10% and any
+touch brings it back. On battery alone, the backlight turns off after 60 s idle and the knob deep-sleeps
+after 10 min; the button wakes it. Choosing **Sleep** in the menu powers it down at once.
 
 ## Built-in modes
 

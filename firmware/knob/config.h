@@ -50,5 +50,9 @@
 // ---- Behaviour --------------------------------------------------------------------------
 #define BACKLIGHT_LEDC_CHANNEL 0
 #define DEFAULT_BRIGHTNESS 60          // percent
-#define IDLE_DIM_MS (60UL * 1000)      // backlight off after this long without input
-#define IDLE_SLEEP_MS (10UL * 60000)   // deep sleep after this long, only when USB is not connected
+// Idle behaviour. Plugged into a computer (USB enumerated), the knob never sleeps and the screen
+// only dims, so it stays usable. On battery alone it turns the backlight off, then deep-sleeps.
+#define IDLE_DIM_MS (2UL * 60000)        // on USB: dim the screen after this long without input
+#define IDLE_DIM_PERCENT 10              // on USB: dimmed brightness, still readable
+#define IDLE_BATTERY_OFF_MS (60UL * 1000) // on battery: backlight off after this long
+#define IDLE_SLEEP_MS (10UL * 60000)     // on battery: deep sleep after this long

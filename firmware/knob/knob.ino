@@ -5,6 +5,7 @@
 #include <ArduinoJson.h>
 #include <OneButton.h>
 #include "driver/rtc_io.h"
+#include "USB.h"
 #include "config.h"
 #include "haptics.h"
 #include "modes.h"
@@ -375,11 +376,15 @@ void loop() {
     touch_button.tick(touch_centre_pressed());
   }
 
-  uint32_t idle = millis() - last_activity;
-  if (!dimmed && idle > IDLE_DIM_MS) {
+  // USB is true while a computer has enumerated the knob. Don't use Serial here: it is only
+  // true when the host sets both DTR and RTS, which our tools don't, so a running app such as
+  // the radio would not have kept the knob awake.
+  const bool on_usb = (bool)USB;
+  const uint32_t idle = millis() - last_activity;
+  if (!dimmed && idle > (on_usb ? IDLE_DIM_MS : IDLE_BATTERY_OFF_MS)) {
     dimmed = true;
-    display_set_brightness(0);
+    display_set_brightness(on_usb ? min<uint8_t>(IDLE_DIM_PERCENT, brightness) : 0);
   }
-  if (idle > IDLE_SLEEP_MS && !Serial) go_to_sleep(); // only when no host has the port open
+  if (!on_usb && idle > IDLE_SLEEP_MS) go_to_sleep();
   delay(2);
 }
