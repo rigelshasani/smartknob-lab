@@ -52,8 +52,11 @@ source closes that gap. A network capture while the Wi-Fi page is open would add
 
 ## Plan
 
-1. **Reproducible build.** Build upstream with the exact toolchain (Arduino-ESP32 2.0.17 + pinned libraries),
-   flash it, and confirm the device works. From then on we know exactly what runs.
+1. ~~**Build from source.**~~ **Done 2026-12-10.** Upstream `31f84be` built with the pinned toolchain
+   (`tools/build.py`) and flashed. The device now runs code we have read. The factory binary is no
+   longer executing, though it is kept in `dumps/` for reference and restore.
+   Side effect: in this build LVGL's PNG/JPG/filesystem support is off (bundled `lv_conf.h`), so
+   uploaded custom images are ignored and the built-in ones are used.
 2. **Harden our build:**
    - Remove `/update` and `/upload`, or require a password.
    - Make the AP use WPA2 with a per-device password shown on screen, or drop Wi-Fi entirely if no project needs it.

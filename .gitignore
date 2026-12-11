@@ -19,3 +19,6 @@ build/
 Thumbs.db
 .vscode/
 .idea/
+
+# Pinned arduino-cli toolchain (tools/build.py setup)
+.arduino/

@@ -38,17 +38,32 @@ python -m esptool --port COM4 --before no-reset --after hard-reset write-flash 0
 
 This restores everything, including the old settings and BLE bond.
 
-## Build and flash upstream (Arduino)
+## Build and flash from source
 
-Not done yet. When we do it, the settings are:
-- Board "ESP32S3 Dev Module", Arduino-ESP32 core **2.0.17**
-- PSRAM: OPI PSRAM
-- Flash: 16 MB, partition scheme "16M Flash (3MB APP/9.9MB FATFS)"
-- USB Mode: USB-OTG (TinyUSB)
-- The library versions listed in `firmware/upstream/README.md`. LVGL and GFX ship as zips in `firmware/upstream/libraries/`.
+`tools/build.py` installs a pinned toolchain into `.arduino/` (git-ignored) and builds with arduino-cli:
 
-The plan is to move to a pinned, scriptable build (arduino-cli or PlatformIO) so it can be reproduced
-on Windows, the Jetson and in CI.
+```bash
+python tools/build.py setup                 # once: core esp32 2.0.17 + pinned libraries (~1 GB)
+python tools/build.py build                 # default sketch: firmware/upstream/example/matouch_knob
+python tools/enter_bootloader.py COM3
+python tools/build.py flash COM4            # writes ONLY the app partition at 0x10000
+```
+
+The board settings live in `FQBN` in `tools/build.py`:
+- ESP32-S3, OPI PSRAM, 16 MB QIO flash, `app3M_fat9M_16MB` partitions
+- USB-OTG (TinyUSB) with **CDC on boot**. The stock device has a CDC port that honours the 1200-baud reset, which only happens with CDC on boot.
+
+The generated partition table is byte-identical to the stock one, so app-only flashing is safe.
+
+**Serial log:** the CDC port only prints while DTR is asserted. Most terminals do that; with pyserial, set `dtr=True`.
+
+### Build history
+
+| Date | What | App size | SHA-256 of app image |
+|---|---|---|---|
+| 2026-12-10 | Upstream `31f84be`, unmodified. Flashed; boots, USB HID and CDC present, motor loop running | 1,955,504 B | `1609DF56104FA526D3BC887832A080F83F38B0C5C0F42958C9C56D908E2FE658` |
+
+Stock factory app for comparison: 1,991,440 B (a different revision; see stock-firmware.md).
 
 ## eFuses
 

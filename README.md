@@ -18,7 +18,8 @@ and use it as an input device in other projects.
 | Full 16 MB flash backup of the stock firmware | done, local only (see [docs/backup-and-flashing.md](docs/backup-and-flashing.md)) |
 | Stock firmware behaviour mapped | done, see [docs/stock-firmware.md](docs/stock-firmware.md) |
 | Security review | preliminary, see [docs/security-review.md](docs/security-review.md) |
-| Reproducible build of our own firmware | not started |
+| Build from source with pinned toolchain (`tools/build.py`) | done: upstream builds and is **running on the device** (2026-12-10) |
+| Hardened firmware (security fixes) | next |
 | Host-side protocol (knob ↔ computer/Jetson) | not started |
 | Radio knob project | idea stage, see [docs/ideas/radio-knob.md](docs/ideas/radio-knob.md) |
 
