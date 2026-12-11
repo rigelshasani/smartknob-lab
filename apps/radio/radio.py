@@ -5,7 +5,8 @@ database with an open API. Audio is decoded by ffmpeg and played through the def
 
 Controls
   Countries : turn = pick a country          click = open it
-  Stations  : turn = tune (rest ~0.7 s to play) click = pause/resume
+  Stations  : most popular first (long-term votes + plays today); the screen shows the rank
+              turn = tune (rest ~0.7 s to play) click = pause/resume
               double-click = back to countries  long press = volume
   Volume    : turn = 0-100                     click / long press = back to stations
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import shutil
 import subprocess
@@ -59,16 +61,22 @@ class RadioBrowser:
         return [r for r in rows if r.get("iso_3166_1") and r.get("stationcount", 0) > 0]
 
     def stations(self, countrycode: str, limit: int = STATIONS_PER_COUNTRY) -> list[dict]:
-        q = urllib.parse.urlencode({"countrycode": countrycode, "order": "clickcount", "reverse": "true",
-                                    "hidebroken": "true", "limit": limit})
-        rows = self._get(self.base + "/json/stations/search?" + q)
-        seen, out = set(), []
+        """A country's stations, most popular first (see popularity())."""
+        rows = []
+        for order in ("votes", "clickcount"):  # the top of both lists, so neither kind is missed
+            q = urllib.parse.urlencode({"countrycode": countrycode, "order": order, "reverse": "true",
+                                        "hidebroken": "true", "limit": 300})
+            rows += self._get(self.base + "/json/stations/search?" + q)
+        seen_uuid, seen_key, out = set(), set(), []
         for r in rows:  # drop duplicates and entries without a playable URL
             key = (r.get("name", "").strip().lower(), r.get("url_resolved"))
-            if r.get("url_resolved") and key not in seen:
-                seen.add(key)
+            if r.get("url_resolved") and r["stationuuid"] not in seen_uuid and key not in seen_key:
+                seen_uuid.add(r["stationuuid"])
+                seen_key.add(key)
                 out.append(r)
-        return out
+        popularity(out)
+        out.sort(key=lambda r: -r["_score"])
+        return out[:limit]
 
     def count_click(self, uuid: str) -> None:
         """Radio Browser asks clients to report plays; it feeds their popularity ranking."""
@@ -147,6 +155,31 @@ def station_label(st: dict, index: int) -> str:
     return ascii_text(st.get("name", "")) or ascii_text(st.get("tags", "").split(",")[0]).title() or f"Station {index + 1}"
 
 
+def popularity(stations: list[dict]) -> None:
+    """Score each station 0..1: 60% long-term votes, 40% plays in the last 24 hours.
+
+    Votes are stable but slow to change; daily plays show what people listen to now but are
+    small and noisy outside big countries (the top Greek stations get 25-60 a day). Both are
+    log-scaled, because a few giants would otherwise drown everything else.
+    """
+    top_votes = max((math.log1p(s.get("votes", 0)) for s in stations), default=0) or 1
+    top_clicks = max((math.log1p(s.get("clickcount", 0)) for s in stations), default=0) or 1
+    for s in stations:
+        s["_score"] = (0.6 * math.log1p(s.get("votes", 0)) / top_votes
+                       + 0.4 * math.log1p(s.get("clickcount", 0)) / top_clicks)
+
+
+def short_number(n: int) -> str:
+    if n >= 100_000:
+        return f"{round(n / 1000)}k"
+    return f"{n / 1000:.1f}k".replace(".0k", "k") if n >= 1000 else str(n)
+
+
+def station_popularity(st: dict) -> str:
+    """Fits the knob's hint line (about 20 characters at the bottom of the round screen)."""
+    return f"{short_number(st.get('votes', 0))} votes  {short_number(st.get('clickcount', 0))}/day"
+
+
 def station_detail(st: dict) -> str:
     tags = ascii_text(", ".join(t for t in st.get("tags", "").split(",")[:2] if t), 24)
     codec = st.get("codec") if st.get("codec") not in (None, "UNKNOWN") else ""
@@ -209,8 +242,9 @@ class RadioApp:
             return
         self.state["country"] = c["iso_3166_1"]
         save_state(self.state)
-        saved = self.state.get("station_by_country", {}).get(c["iso_3166_1"], 0)
-        self.si = min(saved, len(self.stations) - 1)
+        saved = self.state.get("station_by_country", {}).get(c["iso_3166_1"])
+        # Remembered by station id: the ranking moves from day to day. (Older versions saved an index.)
+        self.si = next((i for i, st in enumerate(self.stations) if st["stationuuid"] == saved), 0)
         self.show_stations()
         self.pending_tune_at = time.time()  # tune the remembered station straight away
 
@@ -226,8 +260,8 @@ class RadioApp:
         live = st["stationuuid"] == self.playing_uuid
         status = {"playing": "LIVE", "connecting": "tuning...", "failed": "no signal"}.get(
             self.player.status, "paused" if self.paused else "")
-        self.k.text(title=f"{c}  {self.si + 1}/{len(self.stations)}", sub=station_label(st, self.si),
-                    hint=(status if live else station_detail(st)) or " ", value=str(self.si + 1))
+        self.k.text(title=f"{c}  #{self.si + 1} of {len(self.stations)}", sub=station_label(st, self.si),
+                    hint=(status if live else station_popularity(st)) or " ", value=str(self.si + 1))
 
     def show_volume(self) -> None:
         self.view = "volume"
@@ -243,9 +277,10 @@ class RadioApp:
         self.playing_uuid = st["stationuuid"]
         self.player.play(st["url_resolved"])
         threading.Thread(target=self.rb.count_click, args=(st["stationuuid"],), daemon=True).start()
-        self.state.setdefault("station_by_country", {})[self.countries[self.ci]["iso_3166_1"]] = self.si
+        self.state.setdefault("station_by_country", {})[self.countries[self.ci]["iso_3166_1"]] = st["stationuuid"]
         save_state(self.state)
-        print(f"> {st.get('name', '').strip()}  [{st.get('country', '')}]  {st['url_resolved']}", flush=True)
+        print(f"> #{self.si + 1} {st.get('name', '').strip()}  [{st.get('country', '')}]  "
+              f"{station_popularity(st)}  {station_detail(st)}  {st['url_resolved']}", flush=True)
         self.render_station()
 
     def toggle_pause(self) -> None:
