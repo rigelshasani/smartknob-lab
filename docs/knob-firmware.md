@@ -25,6 +25,7 @@ Build and flash: `python tools/build.py build firmware/knob`, then `flash <bootl
 | **Long press** (button or centre of the screen, about 0.7 s) | Open the **mode menu**. Turn to browse (one click per mode), **click** to choose, long press to cancel. |
 | Click / double-click | Sent to the host as events; in the menu, click selects |
 | Press | A tactile click is played on every press |
+| **Hold 3 s** while an app is in control | Takes the knob back from the app (it also frees itself when the app closes) |
 
 Plugged into a computer, the knob never sleeps: after 2 min idle the screen dims to 10% and any
 touch brings it back. On battery alone, the backlight turns off after 60 s idle and the knob deep-sleeps

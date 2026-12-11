@@ -39,6 +39,7 @@ Errors reply `{"ev":"error","msg":"..."}` (`unknown cmd`, `bad json`, invalid co
 | `mode` | `index`, `name` | A built-in mode was selected (on the device or by `mode`) |
 | `menu` | `state`: `open` / `closed` | Mode menu opened, or closed without a change |
 | `sleep` | none | About to deep-sleep |
+| `released` | `by`: `button` / `usb-close` | The knob took control back from the host: the button was held 3 s, or the USB host closed the port (app exited or was killed). A Bluetooth host that disconnects is released the same way. |
 | `bt` | `state`: `pairing` / `paired` / `forgotten` | Bluetooth pairing window opened, a new computer paired, or all pairings removed |
 | `ok` / `error` / `hello` / `pong` | | Replies, see above |
 

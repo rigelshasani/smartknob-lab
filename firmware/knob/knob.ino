@@ -30,6 +30,8 @@ static bool dimmed = false;
 static bool host_via_ble = false;   // the host that took control is on Bluetooth
 static bool cmd_from_ble = false;   // source of the command being handled
 static bool pairing_ui = false;     // pairing screen is showing
+static volatile bool usb_host_closed = false; // the USB host dropped DTR (app closed or killed)
+static bool escape_done = false;    // this long press already took control back
 static uint32_t pairing_ui_close_at = 0;
 
 static int32_t last_position = INT32_MIN;
@@ -238,11 +240,22 @@ static void on_long_press() {
   }
 }
 
+// Holding the button for KNOB_ESCAPE_HOLD_MS takes the knob back from any app, so a crashed or
+// killed host can never leave it stuck.
+static void during_long_press() {
+  if (!host_mode || escape_done || button.getPressedMs() < KNOB_ESCAPE_HOLD_MS) return;
+  escape_done = true;
+  haptics_pulse(3.0f);
+  emit_simple("released", "by", "button");
+  select_mode(mode_index, false);
+}
+
 static bool button_was_down = false;
 static void poll_button_edges() {
   bool down = digitalRead(PIN_BUTTON) == LOW;
   if (down == button_was_down) return;
   button_was_down = down;
+  if (down) escape_done = false;
   activity();
   if (down) haptics_pulse(2.0f); // tactile "press" click
   if (!in_menu && !pairing_ui) {
@@ -414,6 +427,15 @@ static void forget_bluetooth_ui() {
   select_mode(mode_index, false);
 }
 
+static void poll_usb_host() {
+  if (!usb_host_closed) return;
+  usb_host_closed = false;
+  if (host_mode && !host_via_ble) {
+    emit_simple("released", "by", "usb-close");
+    select_mode(mode_index, false);
+  }
+}
+
 static void poll_bluetooth() {
 #if KNOB_ENABLE_BLE
   ble_poll();
@@ -492,6 +514,10 @@ void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(5); // never stall the UI on a host that isn't reading
   Serial.enableReboot(KNOB_ALLOW_USB_BOOTLOADER_RESET);
+  Serial.onEvent(ARDUINO_USB_CDC_LINE_STATE_EVENT, [](void *, esp_event_base_t, int32_t, void *data) {
+    auto *e = (arduino_usb_cdc_event_data_t *)data;
+    if (!e->line_state.dtr) usb_host_closed = true; // port closed: the app is gone
+  });
   surface_dial.begin();
 
   prefs.begin("knob");
@@ -507,6 +533,7 @@ void setup() {
   button.attachDoubleClick(on_double_click);
   button.attachLongPressStart(on_long_press);
   button.setPressMs(700);
+  button.attachDuringLongPress(during_long_press);
   touch_button.attachClick(on_click);
   touch_button.attachDoubleClick(on_double_click);
   touch_button.attachLongPressStart(on_long_press);
@@ -526,6 +553,7 @@ void loop() {
   handle_knob_state();
   poll_serial();
   poll_bluetooth();
+  poll_usb_host();
   poll_button_edges();
   button.tick();
   if (millis() - last_touch_poll >= 20) {

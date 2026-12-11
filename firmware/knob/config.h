@@ -57,6 +57,7 @@
 #define DEFAULT_BRIGHTNESS 60          // percent
 // Idle behaviour. Plugged into a computer (USB enumerated), the knob never sleeps and the screen
 // only dims, so it stays usable. On battery alone it turns the backlight off, then deep-sleeps.
+#define KNOB_ESCAPE_HOLD_MS 3000        // hold the button this long to take the knob back from an app
 #define IDLE_DIM_MS (2UL * 60000)        // on USB: dim the screen after this long without input
 #define IDLE_DIM_PERCENT 10              // on USB: dimmed brightness, still readable
 #define IDLE_BATTERY_OFF_MS (60UL * 1000) // on battery: backlight off after this long
