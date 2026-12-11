@@ -30,11 +30,32 @@ import serial.tools.list_ports
 VID, PID = 0x303A, 0x1001
 
 
+def _answers_as_knob(device: str) -> bool:
+    """Other ESP32-S3 boards share Espressif's VID:PID, so ask before trusting a port."""
+    try:
+        s = serial.Serial()
+        s.port, s.baudrate, s.timeout, s.dtr, s.rts = device, 115200, 0.1, True, False
+        s.open()
+    except serial.SerialException:
+        return False
+    try:
+        s.write(b'{"cmd":"hello"}\n')
+        end, buf = time.time() + 1.5, b""
+        while time.time() < end:
+            buf += s.read(512)
+            if b'"fw":"knob' in buf:
+                return True
+        return False
+    finally:
+        s.close()
+
+
 def find_port() -> str:
     for p in serial.tools.list_ports.comports():
         # Application mode reports the bare MAC as serial number; the ROM bootloader uses colons.
         if p.vid == VID and p.pid == PID and p.serial_number and ":" not in p.serial_number:
-            return p.device
+            if _answers_as_knob(p.device):
+                return p.device
     raise RuntimeError("SmartKnob not found (is it plugged in and awake? press the button)")
 
 
