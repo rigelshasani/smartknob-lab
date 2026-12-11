@@ -313,7 +313,10 @@ class RadioApp:
         finally:
             self.player.stop()
             save_state(self.state)
-            self.k.release()
+            try:
+                self.k.release()
+            except Exception:
+                pass  # knob already gone (unplugged)
 
 
 def main() -> None:
