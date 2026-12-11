@@ -52,12 +52,14 @@ class KnobServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer *, esp_ble_gatts_cb_param_t *p) override {
     ble_conn_id = p->connect.conn_id;
     ble_connected_at = millis();
-    ble_secure = false;
+    // Don't clear ble_secure here: a bonded host (Windows) can finish encrypting before this
+    // GATT callback runs, so the flag is only cleared on disconnect.
     ble_connected = true;
   }
   void onDisconnect(BLEServer *, esp_ble_gatts_cb_param_t *) override {
     ble_connected = false;
     ble_secure = false;
+    if (ble_tx_cccd) ble_tx_cccd->setNotifications(false); // a new link must subscribe again
     ble_ev_disconnected = true;
     BLEDevice::startAdvertising();
   }
@@ -81,9 +83,15 @@ class KnobSecurityCallbacks : public BLESecurityCallbacks {
   }
 };
 
+// The stack only lets these writes through on an encrypted, MITM-authenticated link (see
+// BLE_SECURE_PERMS), so reaching them proves the link is secure.
+class KnobCccdCallbacks : public BLEDescriptorCallbacks {
+  void onWrite(BLEDescriptor *) override { ble_secure = true; }
+};
+
 class KnobRxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic *c) override {
-    if (!ble_secure) return; // permissions already require it; belt and braces
+    ble_secure = true;
     std::string v = c->getValue();
     xStreamBufferSend(ble_rx_buf, v.data(), v.size(), 0);
   }
@@ -117,6 +125,7 @@ static void ble_begin() {
   ble_tx->setAccessPermissions(BLE_SECURE_PERMS);
   ble_tx_cccd = new BLE2902();
   ble_tx_cccd->setAccessPermissions(BLE_SECURE_PERMS);
+  ble_tx_cccd->setCallbacks(new KnobCccdCallbacks());
   ble_tx->addDescriptor(ble_tx_cccd);
   svc->start();
 

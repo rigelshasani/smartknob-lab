@@ -279,7 +279,9 @@ static void handle_command(JsonDocument &in) {
     for (int i = 0; i < NUM_MODES; i++) m.add(MODES[i].name);
 #if KNOB_ENABLE_BLE
     JsonObject bt = out["bt"].to<JsonObject>();
-    bt["connected"] = (bool)ble_secure;
+    bt["connected"] = (bool)ble_connected;
+    bt["secure"] = (bool)ble_secure;
+    bt["subscribed"] = ble_tx_cccd && ble_tx_cccd->getNotifications();
     bt["bonded"] = ble_bonded_count();
     bt["via"] = cmd_from_ble ? "ble" : "usb";
 #endif
