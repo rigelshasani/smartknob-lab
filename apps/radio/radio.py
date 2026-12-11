@@ -83,7 +83,8 @@ class Player:
     """ffmpeg decodes any stream (MP3/AAC/HLS...) to PCM; sounddevice plays it."""
     RATE, CHANNELS, CHUNK = 48000, 2, 2048
 
-    def __init__(self):
+    def __init__(self, device: int | str | None = None):
+        self.device = device  # None = the system default output
         if not shutil.which("ffmpeg"):
             sys.exit("ffmpeg not found on PATH")
         self.volume = 0.6
@@ -108,7 +109,7 @@ class Player:
         nbytes = self.CHUNK * self.CHANNELS * 2
         try:
             with sd.RawOutputStream(samplerate=self.RATE, channels=self.CHANNELS, dtype="int16",
-                                    blocksize=self.CHUNK) as out:
+                                    blocksize=self.CHUNK, device=self.device) as out:
                 while not self._stop.is_set():
                     data = proc.stdout.read(nbytes)
                     if not data:
@@ -169,8 +170,8 @@ def save_state(state: dict) -> None:
 # ------------------------------------------------------------------------ App
 
 class RadioApp:
-    def __init__(self, knob: Knob, rb: RadioBrowser, start_country: str | None):
-        self.k, self.rb, self.player = knob, rb, Player()
+    def __init__(self, knob: Knob, rb: RadioBrowser, start_country: str | None, device=None):
+        self.k, self.rb, self.player = knob, rb, Player(device)
         self.state = load_state()
         self.player.volume = self.state.get("volume", 60) / 100
         self.countries = rb.countries()
@@ -325,13 +326,26 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port")
     ap.add_argument("--country", help="ISO code to start on, e.g. DE")
+    ap.add_argument("--device", help="audio output: index or part of a name from --list-devices")
+    ap.add_argument("--list-devices", action="store_true", help="list audio outputs and exit")
     a = ap.parse_args()
+    if a.list_devices:
+        default_out = sd.default.device[1]
+        for i, d in enumerate(sd.query_devices()):
+            if d["max_output_channels"] > 0 and sd.query_hostapis(d["hostapi"])["name"] == "MME":
+                print(f"{i:3}{' *' if i == default_out else '  '} {d['name']}")
+        print("(* = default)")
+        return
+    device = int(a.device) if a.device and a.device.isdigit() else a.device
+    if device is not None:
+        sd.check_output_settings(device=device, samplerate=Player.RATE, channels=Player.CHANNELS, dtype="int16")
+        print("Audio output:", sd.query_devices(device)["name"], flush=True)
     rb = RadioBrowser()
     print("Radio Browser server:", rb.base, flush=True)
     with Knob(a.port) as k:
         if not k.hello():
             sys.exit("knob did not answer: is it running the knob firmware?")
-        RadioApp(k, rb, a.country).run()
+        RadioApp(k, rb, a.country, device).run()
 
 
 if __name__ == "__main__":
