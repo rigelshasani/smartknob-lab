@@ -45,7 +45,8 @@ Our own firmware will live in `firmware/` next to `upstream/` once we start chan
 ## Quick start
 
 ```bash
-git clone --recurse-submodules <this repo>
+git clone --recurse-submodules https://github.com/rigelshasani/smartknob-lab.git
+cd smartknob-lab
 python -m venv .venv && .venv/bin/pip install -r tools/requirements.txt   # Windows: .venv\Scripts\pip
 python tools/probe_device.py            # find the knob, print USB/HID details
 python tools/analyze_dump.py dumps/<dir>/flash_full_16MB.bin
