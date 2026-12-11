@@ -1,0 +1,21 @@
+# Flash dumps contain NVS (BLE bonding keys, possibly Wi-Fi credentials). Keep them local.
+dumps/
+*.bin
+!docs/**/*.bin
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Arduino / PlatformIO build output
+build/
+.pio/
+.arduino-local/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,3 @@
+[submodule "firmware/upstream"]
+	path = firmware/upstream
+	url = https://github.com/Makerfabs/MaTouch_Knob.git
