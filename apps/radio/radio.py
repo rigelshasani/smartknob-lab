@@ -20,6 +20,7 @@ import argparse
 import json
 import math
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -89,7 +90,12 @@ class RadioBrowser:
 # ------------------------------------------------------------------------ Audio
 
 class Player:
-    """ffmpeg decodes any stream (MP3/AAC/HLS...) to PCM; sounddevice plays it."""
+    """Plays a stream and tracks its live "now playing" title.
+
+    Python reads the HTTP stream itself (asking for ICY metadata, which carries the song or
+    show title), strips the metadata and pipes the audio into ffmpeg, which decodes anything
+    (MP3/AAC/...) to PCM for sounddevice. Playlists and HLS go straight to ffmpeg (no titles).
+    """
     RATE, CHANNELS, CHUNK = 48000, 2, 2048
 
     def __init__(self, device: int | str | None = None):
@@ -97,48 +103,120 @@ class Player:
         if not shutil.which("ffmpeg"):
             sys.exit("ffmpeg not found on PATH")
         self.volume = 0.6
-        self._proc: subprocess.Popen | None = None
-        self._thread: threading.Thread | None = None
-        self._stop = threading.Event()
         self.status = "stopped"  # stopped | connecting | playing | failed
+        self.title = ""          # live song/show title from the stream, if it sends one
+        self._session: dict | None = None
 
     def play(self, url: str) -> None:
         self.stop()
-        self._stop.clear()
-        self.status = "connecting"
-        self._proc = subprocess.Popen(
-            ["ffmpeg", "-nostdin", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
-             "-reconnect_delay_max", "5", "-i", url, "-vn", "-f", "s16le", "-ac", str(self.CHANNELS),
-             "-ar", str(self.RATE), "pipe:1"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self._thread = threading.Thread(target=self._pump, args=(self._proc,), daemon=True)
-        self._thread.start()
+        sess = {"stop": threading.Event(), "proc": None, "resp": None}
+        self._session = sess
+        self.status, self.title = "connecting", ""
+        threading.Thread(target=self._run, args=(sess, url), daemon=True).start()
 
-    def _pump(self, proc: subprocess.Popen) -> None:
+    def stop(self) -> None:
+        sess, self._session = self._session, None
+        if sess:
+            sess["stop"].set()
+            for key in ("proc", "resp"):
+                obj = sess.get(key)
+                try:
+                    obj and (obj.kill() if key == "proc" else obj.close())
+                except Exception:
+                    pass
+        self.status, self.title = "stopped", ""
+
+    # -- internals (each play() gets its own session, so an old stream can never leak into a new one)
+    def _run(self, sess: dict, url: str) -> None:
+        stop = sess["stop"]
+        resp, metaint = None, 0
+        try:
+            resp = urllib.request.urlopen(urllib.request.Request(
+                url, headers={"User-Agent": USER_AGENT, "Icy-MetaData": "1"}), timeout=15)
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if any(t in ctype for t in ("mpegurl", "x-scpls", "html")):
+                resp.close()
+                resp = None  # playlist or HLS: let ffmpeg handle it
+            else:
+                metaint = int(resp.headers.get("icy-metaint") or 0)
+        except Exception:
+            resp = None
+        if stop.is_set():
+            resp and resp.close()
+            return
+        cmd = ["ffmpeg", "-nostdin", "-loglevel", "error"]
+        cmd += ["-i", "pipe:0"] if resp else ["-reconnect", "1", "-reconnect_streamed", "1",
+                                              "-reconnect_delay_max", "5", "-i", url]
+        cmd += ["-vn", "-f", "s16le", "-ac", str(self.CHANNELS), "-ar", str(self.RATE), "pipe:1"]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if resp else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        sess["proc"], sess["resp"] = proc, resp
+        if stop.is_set():
+            proc.kill()
+            return
+        if resp:
+            threading.Thread(target=self._feed, args=(sess, resp, proc, metaint), daemon=True).start()
+        self._pump(sess, proc)
+
+    def _feed(self, sess: dict, resp, proc, metaint: int) -> None:
+        def read_exact(n: int) -> bytes:
+            buf = b""
+            while len(buf) < n:
+                part = resp.read(n - len(buf))
+                if not part:
+                    return b""
+                buf += part
+            return buf
+        try:
+            while not sess["stop"].is_set():
+                audio = read_exact(metaint) if metaint else resp.read(8192)
+                if not audio:
+                    break
+                proc.stdin.write(audio)
+                if metaint:
+                    n = resp.read(1)
+                    if not n:
+                        break
+                    if n[0]:
+                        raw = read_exact(n[0] * 16).rstrip(b"\0")
+                        try:
+                            meta = raw.decode("utf-8")
+                        except UnicodeDecodeError:
+                            meta = raw.decode("latin-1")
+                        m = re.search(r"StreamTitle='(.*?)';", meta)
+                        if m and self._session is sess:
+                            self.title = m.group(1).strip()
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+
+    def _pump(self, sess: dict, proc) -> None:
         nbytes = self.CHUNK * self.CHANNELS * 2
         try:
             with sd.RawOutputStream(samplerate=self.RATE, channels=self.CHANNELS, dtype="int16",
                                     blocksize=self.CHUNK, device=self.device) as out:
-                while not self._stop.is_set():
+                while not sess["stop"].is_set():
                     data = proc.stdout.read(nbytes)
                     if not data:
-                        if not self._stop.is_set():
+                        if not sess["stop"].is_set() and self._session is sess:
                             self.status = "failed"
                         return
-                    self.status = "playing"
+                    if self._session is sess:
+                        self.status = "playing"
                     pcm = np.frombuffer(data, dtype=np.int16)
                     out.write((pcm * (self.volume ** 2)).astype(np.int16).tobytes())  # perceptual curve
         except Exception:
-            self.status = "failed"
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._proc and self._proc.poll() is None:
-            self._proc.kill()
-        if self._thread:
-            self._thread.join(timeout=2)
-        self._proc = self._thread = None
-        self.status = "stopped"
+            if self._session is sess:
+                self.status = "failed"
+        finally:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
 
 # ------------------------------------------------------------------------ Helpers
@@ -218,6 +296,7 @@ class RadioApp:
         self.pending_tune_at = 0.0
         self.playing_uuid = None
         self.paused = False
+        self._last_title = ""
 
     # -- views --
     def show_countries(self) -> None:
@@ -260,6 +339,8 @@ class RadioApp:
         live = st["stationuuid"] == self.playing_uuid
         status = {"playing": "LIVE", "connecting": "tuning...", "failed": "no signal"}.get(
             self.player.status, "paused" if self.paused else "")
+        if live and self.player.status == "playing" and self.player.title:
+            status = ascii_text(self.player.title, 30)  # the song or show on air right now
         self.k.text(title=f"{c}  #{self.si + 1} of {len(self.stations)}", sub=station_label(st, self.si),
                     hint=(status if live else station_popularity(st)) or " ", value=str(self.si + 1))
 
@@ -351,11 +432,14 @@ class RadioApp:
             if self.stations[self.si]["stationuuid"] != self.playing_uuid or self.paused:
                 self.k.pulse(2.5)  # "lock-on" feel when the station tunes in
                 self.tune()
-        # Reflect connecting -> playing / failed on the knob.
-        status = self.player.status
-        if self.view == "stations" and status != getattr(self, "_last_status", None):
-            self._last_status = status
-            self.render_station()
+        # Reflect connecting -> playing / failed, and the live title, on the knob.
+        status, title = self.player.status, self.player.title
+        if status != getattr(self, "_last_status", None) or title != self._last_title:
+            if title != self._last_title and title:
+                print(f"   now playing: {title}", flush=True)
+            self._last_status, self._last_title = status, title
+            if self.view == "stations":
+                self.render_station()
 
     def run(self) -> None:
         self.show_countries()
