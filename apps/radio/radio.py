@@ -7,8 +7,9 @@ Controls
   Countries : turn = pick a country          click = open it
   Stations  : most popular first (long-term votes + plays today); the screen shows the rank
               turn = tune (rest ~0.7 s to play) click = pause/resume
-              double-click = back to countries  long press = volume
-  Volume    : turn = 0-100                     click / long press = back to stations
+              double-click = back to countries
+  Long press: radio menu (Volume, Countries, Knob modes); it closes by itself after a few seconds
+  Volume    : turn = 0-100                     click = back
   On the knob, the "Radio" entry at the top of its mode menu hands the knob back to the radio.
 
 Usage: python apps/radio/radio.py [--ble | --usb] [--port COMx] [--country DE] [--device NAME]
@@ -41,6 +42,8 @@ from knob import Knob  # noqa: E402
 USER_AGENT = "SmartKnobRadio/0.1"
 STATE_FILE = Path.home() / ".smartknob-radio.json"
 SETTLE_SECONDS = 0.7
+VOLUME_IDLE_SECONDS = 4.0  # the volume and menu screens go back by themselves after this
+RADIO_MENU = ["Volume", "Countries", "Knob modes", "Back"]
 STATIONS_PER_COUNTRY = 150
 
 
@@ -298,12 +301,16 @@ class RadioApp:
         self.playing_uuid = None
         self.paused = False
         self.in_control = False     # False while the knob is in one of its own modes
+        self.return_view = "countries"
+        self.menu_i = 0
+        self.view_idle_at = 0.0     # volume/menu screens return to return_view after this
         self._last_title = ""
 
     # -- control handoff --
     def take_control(self) -> None:
         self.in_control = True
-        if self.view == "stations" and self.stations:
+        view = self.view if self.view in ("countries", "stations") else self.return_view
+        if view == "stations" and self.stations:
             self.show_stations()
         else:
             self.show_countries()
@@ -314,8 +321,8 @@ class RadioApp:
             print(f"knob back to its own modes ({why}); the radio keeps playing. "
                   "Pick 'Radio' in the knob's menu to come back.", flush=True)
         self.in_control = False
-        if self.view == "volume":
-            self.view = "stations"
+        if self.view in ("volume", "menu"):
+            self.view = self.return_view
 
     # -- views --
     def show_countries(self) -> None:
@@ -365,10 +372,43 @@ class RadioApp:
 
     def show_volume(self) -> None:
         self.view = "volume"
+        self.view_idle_at = time.time() + VOLUME_IDLE_SECONDS
         v = round(self.player.volume * 100)
         self.k.config(positions=101, position=v, width_deg=2.5, detent=0.6, endstop=2.0, tick=0.5,
                       title="Volume", sub=" ", hint="click: back")
         self.k.text(value=str(v))
+
+    def show_menu(self) -> None:
+        """Long press anywhere in the radio: a small menu, like the knob's own."""
+        if self.view in ("countries", "stations"):
+            self.return_view = self.view
+        self.view = "menu"
+        self.menu_i = 0
+        self.view_idle_at = time.time() + VOLUME_IDLE_SECONDS * 2
+        self.k.config(positions=len(RADIO_MENU), position=0, width_deg=30, detent=2.0, endstop=2.0,
+                      tick=1.8, title="Radio", sub=RADIO_MENU[0], hint="turn, then click")
+        self.k.text(value=" ")
+
+    def back_to(self, view: str) -> None:
+        save_state(self.state)
+        if view == "stations" and self.stations:
+            self.show_stations()
+        else:
+            self.show_countries()
+
+    def menu_choose(self) -> None:
+        item = RADIO_MENU[self.menu_i]
+        if item == "Volume":
+            self.show_volume()
+        elif item == "Countries":
+            self.show_countries()
+        elif item == "Knob modes":
+            self.in_control = False
+            self.view = self.return_view
+            self.k.send("menu")  # the knob opens its own mode menu
+            print("knob modes opened; the radio keeps playing", flush=True)
+        else:
+            self.back_to(self.return_view)
 
     # -- actions --
     def tune(self) -> None:
@@ -417,23 +457,32 @@ class RadioApp:
                 self.pending_tune_at = time.time() + SETTLE_SECONDS
                 self.render_station()
             elif self.view == "volume":
+                self.view_idle_at = time.time() + VOLUME_IDLE_SECONDS
                 self.player.volume = ev["pos"] / 100
                 self.state["volume"] = ev["pos"]
                 self.k.text(value=str(ev["pos"]))
+            elif self.view == "menu":
+                self.view_idle_at = time.time() + VOLUME_IDLE_SECONDS * 2
+                self.menu_i = max(0, min(len(RADIO_MENU) - 1, ev["pos"]))
+                self.k.text(sub=RADIO_MENU[self.menu_i])
         elif kind == "button":
             t = ev.get("type")
-            if self.view == "countries" and t == "click":
+            if t == "long":
+                if self.view in ("volume", "menu"):
+                    self.back_to(self.return_view)
+                else:
+                    self.show_menu()
+            elif self.view == "countries" and t == "click":
                 self.open_country()
             elif self.view == "stations":
                 if t == "click":
                     self.toggle_pause()
                 elif t == "double":
                     self.show_countries()
-                elif t == "long":
-                    self.show_volume()
-            elif self.view == "volume" and t in ("click", "long"):
-                save_state(self.state)
-                self.show_stations()
+            elif self.view == "volume" and t == "click":
+                self.back_to(self.return_view)
+            elif self.view == "menu" and t == "click":
+                self.menu_choose()
 
     def reconnect(self) -> None:
         """The knob went away (unplugged, out of range, asleep). Keep playing and wait for it."""
@@ -470,6 +519,8 @@ class RadioApp:
             if self.stations[self.si]["stationuuid"] != self.playing_uuid or self.paused:
                 self.k.pulse(2.5)  # "lock-on" feel when the station tunes in
                 self.tune()
+        if self.view in ("volume", "menu") and self.in_control and time.time() > self.view_idle_at:
+            self.back_to(self.return_view)  # don't leave the knob stuck on volume or the menu
         # Reflect connecting -> playing / failed, and the live title, on the knob.
         status, title = self.player.status, self.player.title
         if status != getattr(self, "_last_status", None) or title != self._last_title:

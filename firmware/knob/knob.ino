@@ -384,6 +384,9 @@ static void handle_command(JsonDocument &in) {
     emit_simple("ok", "cmd", "brightness");
   } else if (!strcmp(cmd, "release")) {
     select_mode(mode_index); // give control back to the on-device mode
+  } else if (!strcmp(cmd, "menu")) {
+    select_mode(mode_index, false); // the host hands control back and opens the mode menu
+    open_menu();
   } else {
     emit_simple("error", "msg", "unknown cmd");
   }
