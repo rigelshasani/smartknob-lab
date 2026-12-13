@@ -28,13 +28,17 @@ static void flush_cb(lv_disp_drv_t *disp, const lv_area_t *area, lv_color_t *px)
   lv_disp_flush_ready(disp);
 }
 
-static lv_obj_t *make_label(const lv_font_t *font, lv_color_t color, int y) {
+// Every label is exactly one line high. LVGL only shortens text to fit a label with a fixed height;
+// with the default (grow to fit) a long station name wraps onto 2-3 lines and runs into the labels
+// above and below it. Long text either ends in "..." or scrolls sideways, per label.
+static lv_obj_t *make_label(const lv_font_t *font, lv_color_t color, int y, int width,
+                            lv_label_long_mode_t long_mode) {
   lv_obj_t *l = lv_label_create(lv_scr_act());
   lv_obj_set_style_text_font(l, font, 0);
   lv_obj_set_style_text_color(l, color, 0);
   lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_width(l, 180);
-  lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+  lv_obj_set_size(l, width, lv_font_get_line_height(font));
+  lv_label_set_long_mode(l, long_mode);
   lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
   lv_label_set_text(l, "");
   return l;
@@ -57,11 +61,12 @@ static void ui_build() {
   lv_obj_set_style_arc_color(ui_ring, lv_color_hex(0xFF8A00), LV_PART_INDICATOR);
   lv_obj_set_style_arc_rounded(ui_ring, true, LV_PART_INDICATOR);
 
-  ui_title = make_label(&knob_font_20, lv_color_hex(0xFF8A00), -62);
-  ui_value = make_label(&knob_font_48, lv_color_white(), -4);
-  ui_sub = make_label(&knob_font_20, lv_color_hex(0xCCCCCC), 44);
-  ui_hint = make_label(&lv_font_montserrat_14, lv_color_hex(0x777777), 80);
-  lv_obj_set_width(ui_hint, 150);
+  ui_title = make_label(&knob_font_20, lv_color_hex(0xFF8A00), -62, 160, LV_LABEL_LONG_DOT);
+  ui_value = make_label(&knob_font_48, lv_color_white(), -4, 180, LV_LABEL_LONG_DOT);
+  // Widths keep each line inside the ring (the screen is round). Station names and song titles
+  // are often long: the subtitle and hint scroll instead of being cut off.
+  ui_sub = make_label(&knob_font_20, lv_color_hex(0xCCCCCC), 44, 180, LV_LABEL_LONG_SCROLL_CIRCULAR);
+  ui_hint = make_label(&lv_font_montserrat_14, lv_color_hex(0x777777), 80, 132, LV_LABEL_LONG_SCROLL_CIRCULAR);
 }
 
 static void display_task(void *) {
@@ -111,9 +116,10 @@ static void display_begin(uint8_t brightness) {
 
 static void ui_set_text(const char *title, const char *sub, const char *hint) {
   LVGL_LOCK();
-  if (title) lv_label_set_text(ui_title, title);
-  if (sub) lv_label_set_text(ui_sub, sub);
-  if (hint) lv_label_set_text(ui_hint, hint);
+  // Only touch labels whose text changed: setting a scrolling label restarts its scroll.
+  if (title && strcmp(lv_label_get_text(ui_title), title)) lv_label_set_text(ui_title, title);
+  if (sub && strcmp(lv_label_get_text(ui_sub), sub)) lv_label_set_text(ui_sub, sub);
+  if (hint && strcmp(lv_label_get_text(ui_hint), hint)) lv_label_set_text(ui_hint, hint);
   LVGL_UNLOCK();
 }
 

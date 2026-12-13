@@ -506,7 +506,7 @@ static void poll_bluetooth() {
   activity(); // keep the screen bright while pairing
   if (ble_ev_passkey) {
     ble_ev_passkey = false;
-    ui_set_text(nullptr, "type this code on the PC", "click: cancel");
+    ui_set_text(nullptr, "type it on the PC", "click: cancel");
     haptics_pulse(2.0f);
     ui_dirty = true;
   }
@@ -597,7 +597,7 @@ void loop() {
   poll_usb_host();
   if (app_asked_at && !host_mode && millis() - app_asked_at > 4000) {
     app_asked_at = 0;
-    ui_set_text(nullptr, "not running on the PC", "start Knob Radio | click: retry");
+    ui_set_text(nullptr, "not running", "start it on the PC");
   }
   poll_button_edges();
   button.tick();
