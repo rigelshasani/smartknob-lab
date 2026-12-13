@@ -4,7 +4,7 @@ Station data comes from Radio Browser (https://www.radio-browser.info), a free c
 database with an open API. Audio is decoded by ffmpeg and played through the default output.
 
 Controls
-  Countries : turn = pick a country          click = open it
+  Countries : turn = pick a country (fine 5-degree clicks)   click = open it
   Stations  : most popular first (long-term votes + plays today); the screen shows the rank
               turn = tune (rest ~0.7 s to play) click = pause/resume
               double-click = back to countries

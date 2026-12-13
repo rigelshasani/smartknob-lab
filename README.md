@@ -21,7 +21,7 @@ and use it as an input device in other projects.
 | Build from source with pinned toolchain (`tools/build.py`) | done: upstream builds and is **running on the device** (2026-12-10) |
 | Our firmware: USB + bonded Bluetooth (no Wi-Fi/OTA), haptic mode gallery | done, **running on the device**, see [docs/knob-firmware.md](docs/knob-firmware.md) |
 | Host protocol (JSON over USB) + Python client | done, see [docs/protocol.md](docs/protocol.md), `tools/knob.py` |
-| Knob Radio (Radio Browser + ffmpeg) | working on the PC, see `apps/radio/` |
+| Knob Radio (Radio Browser + ffmpeg) | working: Radio entry on the knob, live song titles, see [apps/radio/README.md](apps/radio/README.md) |
 | Feel tuning, rotation direction, touch | waiting on hands-on testing |
 | Jetson setup, 7" UI for the radio | next |
 

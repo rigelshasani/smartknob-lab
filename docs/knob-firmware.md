@@ -26,6 +26,7 @@ Build and flash: `python tools/build.py build firmware/knob`, then `flash <bootl
 | Click / double-click | Sent to the host as events; in the menu, click selects |
 | Press | A tactile click is played on every press |
 | **Hold 3 s** while an app is in control | Takes the knob back from the app (it also frees itself when the app closes) |
+| **Radio** (top of the mode menu) | Hands the knob to Knob Radio on the PC. If the radio isn't running the knob says so after 4 s; click to retry. |
 
 Plugged into a computer, the knob never sleeps: after 2 min idle the screen dims to 10% and any
 touch brings it back. On battery alone, the backlight turns off after 60 s idle and the knob deep-sleeps
@@ -51,24 +52,38 @@ Bluetooth** in the menu removes every pairing. Checked on 2026-12-11 from an unp
 service is visible, notify and write fail with "Insufficient Authentication", the link is dropped
 after 18 s, and `{"cmd":"mode","index":13}` is refused.
 
+**Quiet neighbour:** the PC's Bluetooth adapter also serves the mouse and keyboard, so the knob
+keeps its load small:
+- While it is plugged into a computer (USB enumerated for 3 s) its Bluetooth is **off**: no
+  advertising, no connection. Pairing still works, because opening the pairing window turns it on.
+- Otherwise it advertises slowly (every 0.8–1.1 s) and asks for a relaxed link (45–75 ms interval,
+  slave latency 4, 6 s supervision timeout).
+- `tools/knob.py` and the radio search over Bluetooth at most about once a minute, for 6 s.
+
+Never fix a Bluetooth problem by switching the PC's Bluetooth off and on: that drops (and on
+2026-12-11 un-paired) the mouse and keyboard too.
+
 ## Built-in modes
 
 | # | Mode | Feel |
 |---|---|---|
-| 0 | Clicky | 12° detents, strong pull + torque tick: the "satisfying" default |
-| 1 | Ratchet | 24°, heavy clunks |
-| 2 | Fine clicks | 5°, light ticks |
-| 3 | Volume 0-100 | 2° steps, end stops at 0 and 100 |
-| 4 | On / Off | Two-position toggle that snaps over centre |
-| 5 | Selector 1-8 | 8 positions, 30° apart, end stops |
-| 6 | Spring | Springs back to centre; the screen shows the deflection |
-| 7 | Free spin | No detents |
-| 8 | Bounded 0-10 | Smooth, with end stops |
-| 9 | Fine 0-255 | 1° detents |
-| 10 | Coarse strong | 32 positions, strong detents |
-| 11 | Coarse weak | 32 positions, weak detents |
-| 12 | Surface Dial | Windows radial controller over USB: rotate/press in Windows apps (10° per click) |
-| 13 | Sleep | Power off; press the button to wake |
+| 0 | Radio | Hands the knob to Knob Radio on the PC (`{"ev":"app","name":"radio"}`) |
+| 1 | Clicky | 12° detents, strong pull + torque tick: the "satisfying" one |
+| 2 | Ratchet | 24°, heavy clunks |
+| 3 | Fine clicks | 5°, light ticks |
+| 4 | Volume 0-100 | 2° steps, end stops at 0 and 100 |
+| 5 | On / Off | Two-position toggle that snaps over centre |
+| 6 | Selector 1-8 | 8 positions, 30° apart, end stops |
+| 7 | Spring | Springs back to centre; the screen shows the deflection |
+| 8 | Free spin | No detents |
+| 9 | Bounded 0-10 | Smooth, with end stops |
+| 10 | Fine 0-255 | 1° detents |
+| 11 | Coarse strong | 32 positions, strong detents |
+| 12 | Coarse weak | 32 positions, weak detents |
+| 13 | Surface Dial | Windows radial controller over USB: rotate/press in Windows apps |
+| 14 | Bluetooth pair | Opens a 2-minute pairing window (only from the knob, never via the protocol) |
+| 15 | Forget Bluetooth | Removes every pairing |
+| 16 | Sleep | Power off; press the button to wake |
 
 The mode you choose is remembered across reboots (NVS namespace `knob`).
 

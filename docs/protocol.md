@@ -18,7 +18,7 @@ should be ignored. Python client: `tools/knob.py` (`Knob` class).
 
 | `cmd` | Fields | Effect |
 |---|---|---|
-| `hello` (alias `info`) | none | Replies `{"ev":"hello","fw":..,"mode":i,"modes":[names],"bt":{"connected":b,"bonded":n,"via":"usb"/"ble"}}`. `mode` is −1 while the host is in control. |
+| `hello` (alias `info`) | none | Replies `{"ev":"hello","fw":..,"mode":i,"mode_name":..,"modes":[names],"bt":{"connected":b,"secure":b,"subscribed":b,"bonded":n,"via":"usb"/"ble"}}`. `mode` is −1 while the host is in control. |
 | `ping` | none | Replies `{"ev":"pong"}` |
 | `mode` | `index` | Switch to built-in mode *index* and give control back to the knob. The Bluetooth pair/forget entries are refused: they only work from the knob itself. |
 | `config` | `positions` (0 = unbounded, 1 = spring, N = 0..N−1), `position`, `width_deg`, `detent`, `endstop`, `snap`, `tick`, `title`, `sub`, `hint` | **The host takes control**: sets the haptics and screen text. Every field is optional. Defaults: unbounded, 12°, detent 2.0, end stop 1.5, snap 1.1, tick 1.5. Replies `ok`. |
@@ -26,6 +26,7 @@ should be ignored. Python client: `tools/knob.py` (`Knob` class).
 | `pulse` | `strength` (0–5, default 2) | Play one haptic click. Replies `ok`. |
 | `brightness` | `value` (0–100) | Set and save the backlight level. Replies `ok`. |
 | `release` | none | Give control back to the last built-in mode |
+| `menu` | none | Give control back and open the knob's mode menu on the current mode (the radio's "Knob modes" uses this) |
 
 Errors reply `{"ev":"error","msg":"..."}` (`unknown cmd`, `bad json`, invalid config).
 
@@ -40,7 +41,8 @@ Errors reply `{"ev":"error","msg":"..."}` (`unknown cmd`, `bad json`, invalid co
 | `menu` | `state`: `open` / `closed` | Mode menu opened, or closed without a change |
 | `sleep` | none | About to deep-sleep |
 | `released` | `by`: `button` / `usb-close` | The knob took control back from the host: the button was held 3 s, or the USB host closed the port (app exited or was killed). A Bluetooth host that disconnects is released the same way. |
-| `bt` | `state`: `pairing` / `paired` / `forgotten` | Bluetooth pairing window opened, a new computer paired, or all pairings removed |
+| `app` | `name` (e.g. `radio`) | An app entry was chosen in the mode menu, or clicked while it waits. The matching app on the computer should take control (send `config`). If none does within 4 s, the knob says the app isn't running. |
+| `bt` | `state`: `pairing` / `paired` / `forgotten` / `connected` / `encrypted` / `auth-failed` / `disconnected`, plus `reason` on the last two | Bluetooth pairing and link changes |
 | `ok` / `error` / `hello` / `pong` | | Replies, see above |
 
 ## Haptic parameters, by feel
