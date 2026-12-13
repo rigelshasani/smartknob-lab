@@ -42,7 +42,7 @@ def main() -> None:
         k.text(clear_value=True)
         k.wait_for("ok")
         k.mode(0)
-        check("mode 0", k.wait_for("mode"), lambda r: r and r.get("index") == 0)
+        check("mode 0", k.wait_for("mode"), lambda r: r and r.get("index") == 0 and r.get("name") == "Radio")
     print("all passed" if not failures else f"{failures} failed")
     sys.exit(1 if failures else 0)
 

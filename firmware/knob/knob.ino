@@ -32,6 +32,7 @@ static bool cmd_from_ble = false;   // source of the command being handled
 static bool pairing_ui = false;     // pairing screen is showing
 static volatile bool usb_host_closed = false; // the USB host dropped DTR (app closed or killed)
 static bool escape_done = false;    // this long press already took control back
+static uint32_t app_asked_at = 0;   // when an APP mode asked the computer to take over
 static uint32_t pairing_ui_close_at = 0;
 
 static int32_t last_position = INT32_MIN;
@@ -101,6 +102,7 @@ static void apply_config(const KnobConfig &c) {
 }
 
 static void start_pairing_ui();
+static void request_app(int i);
 static void forget_bluetooth_ui();
 
 static void select_mode(int i, bool announce = true) {
@@ -121,8 +123,16 @@ static void select_mode(int i, bool announce = true) {
   }
   mode_index = i;
   prefs.putInt("mode", i);
-  ui_set_text(MODES[i].name, MODES[i].hint, "hold: modes");
+  if (MODES[i].kind == ModeKind::APP) {
+    // Ask the app on the computer to take over. Only when chosen (announce), not when an app
+    // hands control back, or the app would grab it straight back again.
+    ui_set_text(MODES[i].name, announce ? "starting..." : "paused on the knob", "hold: modes | click: open");
+    app_asked_at = 0;
+  } else {
+    ui_set_text(MODES[i].name, MODES[i].hint, "hold: modes");
+  }
   apply_config(MODES[i].config);
+  if (announce && MODES[i].kind == ModeKind::APP) request_app(i);
   if (announce) {
     JsonDocument d;
     d["ev"] = "mode";
@@ -130,6 +140,16 @@ static void select_mode(int i, bool announce = true) {
     d["name"] = MODES[i].name;
     emit(d);
   }
+}
+
+static void request_app(int i) {
+  JsonDocument d;
+  d["ev"] = "app";
+  d["name"] = "radio"; // the only app so far; MODES[i].name is "Radio"
+  emit(d);
+  ui_set_text(MODES[i].name, "starting...", "hold: modes");
+  app_asked_at = millis();
+  if (!app_asked_at) app_asked_at = 1;
 }
 
 static void open_menu() {
@@ -156,6 +176,8 @@ static void format_value(char *buf, size_t n, int32_t pos, float sub) {
     snprintf(buf, n, "%d", pos + 1);
   } else if (host_mode && host_value_set) {
     snprintf(buf, n, "%s", host_value.c_str());
+  } else if (!host_mode && MODES[mode_index].kind == ModeKind::APP) {
+    snprintf(buf, n, "%s", "");
   } else if (!host_mode && strcmp(MODES[mode_index].name, "On / Off") == 0) {
     snprintf(buf, n, "%s", pos ? "ON" : "OFF");
   } else if (active_config.num_positions == 1) {
@@ -216,6 +238,10 @@ static void on_click() {
   }
   if (in_menu) {
     select_mode(constrain(last_position, 0, NUM_MODES - 1));
+    return;
+  }
+  if (!host_mode && MODES[mode_index].kind == ModeKind::APP) {
+    request_app(mode_index);
     return;
   }
   emit_simple("button", "type", "click");
@@ -288,6 +314,7 @@ static void handle_command(JsonDocument &in) {
     out["ev"] = "hello";
     out["fw"] = KNOB_FW_VERSION;
     out["mode"] = host_mode ? -1 : mode_index;
+    out["mode_name"] = MODES[mode_index].name;
     JsonArray m = out["modes"].to<JsonArray>();
     for (int i = 0; i < NUM_MODES; i++) m.add(MODES[i].name);
 #if KNOB_ENABLE_BLE
@@ -326,6 +353,7 @@ static void handle_command(JsonDocument &in) {
     if (pairing_ui) end_pairing_ui();
     host_mode = true;
     host_via_ble = cmd_from_ble;
+    app_asked_at = 0;
     if (in["title"].is<const char *>()) host_title = in["title"].as<const char *>();
     if (in["sub"].is<const char *>()) host_sub = in["sub"].as<const char *>();
     if (in["hint"].is<const char *>()) host_hint = in["hint"].as<const char *>();
@@ -554,6 +582,10 @@ void loop() {
   poll_serial();
   poll_bluetooth();
   poll_usb_host();
+  if (app_asked_at && !host_mode && millis() - app_asked_at > 4000) {
+    app_asked_at = 0;
+    ui_set_text(nullptr, "not running on the PC", "start Knob Radio | click: retry");
+  }
   poll_button_edges();
   button.tick();
   if (millis() - last_touch_poll >= 20) {

@@ -9,6 +9,7 @@ Controls
               turn = tune (rest ~0.7 s to play) click = pause/resume
               double-click = back to countries  long press = volume
   Volume    : turn = 0-100                     click / long press = back to stations
+  On the knob, the "Radio" entry at the top of its mode menu hands the knob back to the radio.
 
 Usage: python apps/radio/radio.py [--ble | --usb] [--port COMx] [--country DE] [--device NAME]
 Uses USB if the knob is plugged in, otherwise Bluetooth; reconnects by itself if the knob goes away.
@@ -296,7 +297,25 @@ class RadioApp:
         self.pending_tune_at = 0.0
         self.playing_uuid = None
         self.paused = False
+        self.in_control = False     # False while the knob is in one of its own modes
         self._last_title = ""
+
+    # -- control handoff --
+    def take_control(self) -> None:
+        self.in_control = True
+        if self.view == "stations" and self.stations:
+            self.show_stations()
+        else:
+            self.show_countries()
+        print("radio has the knob", flush=True)
+
+    def lose_control(self, why: str) -> None:
+        if self.in_control:
+            print(f"knob back to its own modes ({why}); the radio keeps playing. "
+                  "Pick 'Radio' in the knob's menu to come back.", flush=True)
+        self.in_control = False
+        if self.view == "volume":
+            self.view = "stations"
 
     # -- views --
     def show_countries(self) -> None:
@@ -375,6 +394,18 @@ class RadioApp:
     # -- event loop --
     def on_event(self, ev: dict) -> None:
         kind = ev.get("ev")
+        # Control handoff with the knob's own modes.
+        if kind == "app" and ev.get("name") == "radio":
+            self.take_control()
+            return
+        if kind == "released" or (kind == "menu" and ev.get("state") == "open"):
+            self.lose_control(kind)
+            return
+        if kind == "mode" and ev.get("name") != "Radio":
+            self.lose_control("mode " + str(ev.get("name")))
+            return
+        if not self.in_control:
+            return  # the knob is doing something else; turns there are not for us
         if kind == "turn":
             if self.view == "countries":
                 self.ci = ev["pos"]
@@ -413,18 +444,25 @@ class RadioApp:
             self.k.close()
         except Exception:
             pass
+        tries = 0
         while True:
+            # USB is cheap to check, so every few seconds. A Bluetooth search shares the PC's
+            # adapter with other devices (mouse, keyboard), so only every 30 s.
+            use_ble = tries % 10 == 9
+            tries += 1
             try:
-                self.k = self.connect()
-                if self.k.hello():
+                self.k = self.connect(None if use_ble else "usb")
+                hello = self.k.hello()
+                if hello:
                     break
                 self.k.close()
             except Exception:
                 pass
-            time.sleep(2)
+            time.sleep(3)
         print(f"knob back on {self.k.port}", flush=True)
-        {"countries": self.show_countries, "stations": self.show_stations,
-         "volume": self.show_volume}[self.view]()
+        self.in_control = False
+        if hello.get("mode_name") == "Radio" or hello.get("mode") == -1:
+            self.take_control()  # the knob is on Radio (or still ours after a reboot of the link)
 
     def tick(self) -> None:
         if self.view == "stations" and self.pending_tune_at and time.time() >= self.pending_tune_at:
@@ -438,11 +476,11 @@ class RadioApp:
             if title != self._last_title and title:
                 print(f"   now playing: {title}", flush=True)
             self._last_status, self._last_title = status, title
-            if self.view == "stations":
+            if self.view == "stations" and self.in_control:
                 self.render_station()
 
     def run(self) -> None:
-        self.show_countries()
+        self.take_control()
         print("Knob Radio running. Ctrl+C to quit.", flush=True)
         try:
             while True:
@@ -489,8 +527,8 @@ def main() -> None:
     print("Radio Browser server:", rb.base, flush=True)
     transport = "ble" if a.ble else "usb" if a.usb else "auto"
 
-    def connect() -> Knob:
-        return Knob(a.port, transport)
+    def connect(override: str | None = None) -> Knob:
+        return Knob(a.port, override or transport)
 
     try:
         k = connect()
@@ -499,7 +537,7 @@ def main() -> None:
     if not k.hello():
         sys.exit("knob did not answer: is it running the knob firmware?")
     print("Knob on", k.port, flush=True)
-    app = RadioApp(lambda: k, rb, a.country, device)
+    app = RadioApp(lambda *_: k, rb, a.country, device)
     app.connect = connect
     try:
         app.run()

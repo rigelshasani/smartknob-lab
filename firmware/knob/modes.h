@@ -3,7 +3,7 @@
 #pragma once
 #include "haptics.h"
 
-enum class ModeKind : uint8_t { DEMO, SURFACE_DIAL, BT_PAIR, BT_FORGET, SLEEP };
+enum class ModeKind : uint8_t { DEMO, APP, SURFACE_DIAL, BT_PAIR, BT_FORGET, SLEEP };
 
 struct Mode {
   const char *name;
@@ -15,6 +15,8 @@ struct Mode {
 #define DEG(x) ((x) * PI / 180.0f)
 
 static const Mode MODES[] = {
+    // Apps on the computer. Choosing one sends {"ev":"app","name":...}; the app takes control.
+    {"Radio", "Knob Radio on the PC", ModeKind::APP, {0, 0, DEG(12), 2.0f, 1, 1.1f, 2.0f}},
     // The clicky ones: strong detents plus a torque tick on every step.
     {"Clicky", "12 deg, strong + tick", ModeKind::DEMO, {0, 0, DEG(12), 2.0f, 1, 1.1f, 2.0f}},
     {"Ratchet", "24 deg, heavy clunks", ModeKind::DEMO, {0, 0, DEG(24), 3.0f, 1, 1.1f, 3.0f}},
