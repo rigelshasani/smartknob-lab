@@ -4,6 +4,15 @@ Browse the world's live radio stations with the SmartKnob. Runs on the PC; the k
 Station data comes from [Radio Browser](https://www.radio-browser.info), a free community database.
 Audio is decoded by ffmpeg and played on the PC.
 
+<p align="center">
+  <img src="../../docs/screens/radio-countries.png" width="190" alt="Choosing a country">
+  <img src="../../docs/screens/radio-now-playing.png" width="190" alt="A station playing, with the song on air">
+  <img src="../../docs/screens/radio-browsing.png" width="190" alt="Browsing: votes and plays per day">
+</p>
+
+(Rendered from the app's real output by `tools/render_screens.py`: Argentina, the top stations and
+the song one of them was playing at the time.)
+
 ## Run it
 
 ```
@@ -19,6 +28,12 @@ Quitting the app (or killing it) hands the knob back to its own modes.
 
 ## Controls
 
+How to read the screen: the **orange title** says where you are (country code and rank, or the menu
+name), the **big number** is the station's rank (or the country code / volume), the **grey line** is
+the station or menu item, and the **small line** at the bottom is the song on air, the station's
+popularity, or a hint. The **ring** shows how far through the list you are. Text too long for the
+round screen scrolls sideways.
+
 | Screen | Turn | Click | Other |
 |---|---|---|---|
 | **Countries** | pick a country (fine 5° clicks) | open it | |
@@ -32,10 +47,18 @@ Quitting the app (or killing it) hands the knob back to its own modes.
   (ICY `StreamTitle`), and the console prints it.
 - The last station is remembered.
 
+| Radio menu (long press) | Volume |
+|:---:|:---:|
+| <img src="../../docs/screens/radio-menu.png" width="190" alt="Radio menu"> | <img src="../../docs/screens/radio-volume.png" width="190" alt="Volume"> |
+
 ## Switching between the radio and the knob's own modes
 
 - **To the knob's modes:** long press > **Knob modes**, or hold the button 3 s.
 - **Back to the radio:** long press (the knob's mode menu) > **Radio** (first entry) > click.
+
+| The knob's mode menu | Radio picked, app not running |
+|:---:|:---:|
+| <img src="../../docs/screens/knob-modes-menu.png" width="190" alt="Mode menu on Radio"> | <img src="../../docs/screens/knob-radio-not-running.png" width="190" alt="Radio not running"> |
 
 While the knob is in another mode the radio keeps playing but ignores the knob.
 
@@ -50,6 +73,6 @@ knob is plugged in, its own Bluetooth is off (see [knob-firmware.md](../../docs/
 | Symptom | Fix |
 |---|---|
 | "tuning" / "live" but no sound | Audio goes to the Windows default output. Check `--list-devices` and pass `--device`. |
-| Knob says "not running on the PC" | Start the app, then click on the knob. |
+| Knob says "not running" | Start the app on the PC, then click on the knob. |
 | Knob doesn't respond to the radio | Hold the button 3 s to take it back, then pick Radio again. |
 | Stations in one country sound alike | Many stations play international music; the song title shows what's on. |

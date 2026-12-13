@@ -20,13 +20,24 @@ Build and flash: `python tools/build.py build firmware/knob`, then `flash <bootl
 
 ## Using it
 
+<p align="center">
+  <img src="screens/knob-modes-menu.png" width="190" alt="Mode menu">
+  <img src="screens/knob-clicky.png" width="190" alt="Clicky mode">
+  <img src="screens/knob-bluetooth-code.png" width="190" alt="Bluetooth pairing code">
+</p>
+
+The screen: orange **title** (the mode, or the app's screen), big **value**, grey **subtitle**,
+small **hint**, and a **ring**: a 270° gauge for modes with a fixed range, a dot that follows the
+shaft for the others. Every line stays one line high: long subtitles and hints scroll sideways,
+long titles end in "...". (Images rendered by `tools/render_screens.py` from `ui.h`'s layout.)
+
 | Action | Effect |
 |---|---|
 | **Long press** (button or centre of the screen, about 0.7 s) | Open the **mode menu**. Turn to browse (one click per mode), **click** to choose, long press to cancel. |
 | Click / double-click | Sent to the host as events; in the menu, click selects |
 | Press | A tactile click is played on every press |
 | **Hold 3 s** while an app is in control | Takes the knob back from the app (it also frees itself when the app closes) |
-| **Radio** (top of the mode menu) | Hands the knob to Knob Radio on the PC. If the radio isn't running the knob says so after 4 s; click to retry. |
+| **Radio** (top of the mode menu) | Hands the knob to Knob Radio on the PC. If the radio isn't running the knob says "not running" after 4 s; start it, then click to retry. |
 
 Plugged into a computer, the knob never sleeps: after 2 min idle the screen dims to 10% and any
 touch brings it back. On battery alone, the backlight turns off after 60 s idle and the knob deep-sleeps
@@ -43,7 +54,7 @@ automatically when no USB knob is found (`--ble` forces it).
 2. On Windows: Settings > Bluetooth & devices > **Add device** > Bluetooth > **SmartKnob**.
    (If it isn't listed, set "Bluetooth devices discovery" to **Advanced** on the same page.)
    On Linux: `bluetoothctl`, then `scan on`, `pair <address>`.
-3. The knob shows a **6-digit code**; type it on the computer. The knob buzzes and says "paired".
+3. The knob shows a **6-digit code** ("type it on the PC"); type it on the computer. The knob buzzes and says "paired".
 
 **Security:** nothing can be read or sent without an encrypted, MITM-protected bond (LE Secure
 Connections, passkey). New pairings are refused unless pairing was opened on the knob itself, and
